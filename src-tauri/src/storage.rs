@@ -42,7 +42,8 @@ struct Metadata {
     change_base: Option<String>,
 }
 static SERIAL: AtomicU64 = AtomicU64::new(0);
-const PREFIX: &str = "<!-- jajan-v1\n";
+const CURRENT_HEADER: &str = "<!-- jajan-v1\n";
+const LEGACY_HEADER: &str = "<!-- agent-gibbon-v1\n";
 impl Store {
     pub fn new(root: PathBuf, instance: Option<&str>) -> Self {
         Self(match instance {
@@ -123,7 +124,7 @@ impl Store {
             options.mode(0o600);
             let mut file = options.open(&temp)?;
             let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-                write!(file, "{PREFIX}{metadata}\n-->\n{}", note.markdown)?;
+                write!(file, "{CURRENT_HEADER}{metadata}\n-->\n{}", note.markdown)?;
                 file.sync_all()?;
                 fs::rename(&temp, &path)?;
                 Ok(())
@@ -265,7 +266,8 @@ impl Store {
         };
         let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
         let (header, markdown) = text
-            .strip_prefix(PREFIX)
+            .strip_prefix(CURRENT_HEADER)
+            .or_else(|| text.strip_prefix(LEGACY_HEADER))
             .and_then(|s| s.split_once("\n-->\n"))
             .ok_or("저장 형식을 확인하세요")?;
         let meta: Metadata = serde_json::from_str(header).map_err(|e| e.to_string())?;
@@ -443,17 +445,33 @@ mod tests {
         store.save("ab", &note).unwrap();
         let legacy = root.join("legacy");
         fs::create_dir_all(&legacy).unwrap();
-        fs::copy(store.path("Ab"), legacy.join("4162.md")).unwrap();
+        // The old writer used this header and had no capture or change_base fields.
+        let legacy_document = concat!(
+            "<!-- agent-gibbon-v1\n",
+            r##"{"title":"이전 제목","color":"#20252e","status":"대기","source_path":null,"updated_at":123,"revision":4}"##,
+            "\n-->\n# 한글\n- [x] 저장\n<!-- 본문 -->\n"
+        );
+        fs::write(legacy.join("4162.md"), legacy_document).unwrap();
         let migrated = Store(root.join("migrated"));
         migrated.migrate_from(&legacy).unwrap();
+        assert!(fs::read_to_string(migrated.path("Ab"))
+            .unwrap()
+            .starts_with("<!-- jajan-v1\n"));
+        let restored = migrated.load().unwrap();
         assert_eq!(
-            migrated.load().unwrap()["Ab"].markdown,
+            restored["Ab"].markdown,
             "# 한글\n- [x] 저장\n<!-- 본문 -->\n"
         );
+        assert_eq!(restored["Ab"].title, "이전 제목");
+        assert_eq!(restored["Ab"].updated_at, 123);
+        assert_eq!(restored["Ab"].revision, 4);
         migrated.save("Ab", &note).unwrap();
         migrated.migrate_from(&legacy).unwrap();
         assert_eq!(migrated.load().unwrap()["Ab"].markdown, "");
-        assert!(legacy.join("4162.md").exists());
+        assert_eq!(
+            fs::read_to_string(legacy.join("4162.md")).unwrap(),
+            legacy_document
+        );
         note.capture = Some(crate::capture::ImageNote {
             x: -200.0,
             y: 50.0,
