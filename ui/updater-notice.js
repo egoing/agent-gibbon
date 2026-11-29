@@ -15,7 +15,7 @@ const labels = {
 };
 
 function rememberFeedback(status, errorMessage = '') {
-  noticeFeedback = { phase: status.phase, version: status.version, message: errorMessage || status.message, isError: Boolean(errorMessage) };
+  noticeFeedback = { phase: status.phase, version: status.version, failureStage: status.failure_stage, message: errorMessage || status.message, isError: Boolean(errorMessage) };
 }
 
 function renderNotice(status) {
@@ -23,13 +23,14 @@ function renderNotice(status) {
   const phase = Object.hasOwn(labels, noticeStatus.phase) ? noticeStatus.phase : 'error';
   window.jajanLanguage.bind(noticeEl('notice-title'), 'textContent', labels[phase]);
   window.jajanLanguage.bind(noticeEl('notice-version'), 'textContent', noticeStatus.version ? window.jajanLanguage.msg('새 버전 {version}', {version: noticeStatus.version}) : '');
-  if (noticeFeedback && (noticeFeedback.phase !== noticeStatus.phase || noticeFeedback.version !== noticeStatus.version)) {
+  if (noticeFeedback && (noticeFeedback.phase !== noticeStatus.phase || noticeFeedback.version !== noticeStatus.version ||
+      noticeFeedback.failureStage !== noticeStatus.failure_stage)) {
     noticeFeedback = null;
   }
   const message = noticeEl('notice-message');
   window.jajanLanguage.bind(message, 'textContent', noticeFeedback?.message || noticeStatus.message || '업데이트 상태를 확인하지 못했습니다.');
-  message.setAttribute('role', phase === 'error' || noticeFeedback?.isError ? 'alert' : 'status');
-  message.hidden = phase !== 'error' && !noticeFeedback;
+  message.setAttribute('role', phase === 'error' || noticeFeedback?.isError || noticeStatus.failure_stage ? 'alert' : 'status');
+  message.hidden = phase !== 'error' && !noticeFeedback && !noticeStatus.failure_stage;
   window.jajanLanguage.bind(noticeEl('notice-install'), 'textContent', phase === 'preparing' ? '작업 상태 확인 중…' : phase === 'installing' ? '설치하고 재시작 중…' : '업데이트하고 재시작');
   noticeEl('notice-install').disabled = noticeBusy || phase !== 'ready';
   noticeEl('notice-dismiss').disabled = noticeBusy && phase === 'installing';
