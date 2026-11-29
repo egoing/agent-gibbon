@@ -2,32 +2,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, writeFileSync, renameSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-const platforms = [
-  {
-    target: 'darwin-aarch64',
-    archive: version => `Jajan_${version}_darwin-aarch64.app.tar.gz`,
-    signature: version => `Jajan_${version}_darwin-aarch64.app.tar.gz.sig`,
-  },
-  {
-    target: 'darwin-x86_64',
-    archive: version => `Jajan_${version}_darwin-x86_64.app.tar.gz`,
-    signature: version => `Jajan_${version}_darwin-x86_64.app.tar.gz.sig`,
-  },
-  {
-    target: 'windows-x86_64',
-    archive: version => `Jajan_${version}_x64-setup.exe`,
-    signature: version => `Jajan_${version}_x64-setup.exe.sig`,
-  },
-];
-
-function installerNames(version) {
-  return [
-    `Jajan_${version}_aarch64.dmg`,
-    `Jajan_${version}_x64.dmg`,
-    `Jajan_${version}_x64-setup.exe`,
-  ];
-}
+import { releasePlatforms } from './release-platforms.mjs';
 
 // Minisign's Ed25519 prehash format, also used by Tauri's Rust verifier.
 // Validate both the payload signature and its authenticated trusted comment.
@@ -63,8 +38,8 @@ function atomicWrite(path, contents) {
 }
 
 export function prepareAssets(directory, version, options = {}) {
-  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw new Error('Invalid release version');
-  const installers = installerNames(version);
+  const platforms = releasePlatforms(version);
+  const installers = platforms.map(platform => platform.installer);
   const found = readdirSync(directory).sort();
 
   if (!options.updater) {
@@ -80,7 +55,7 @@ export function prepareAssets(directory, version, options = {}) {
     throw new Error('A valid GitHub repository (owner/name) is required to prepare updater assets');
   }
 
-  const updaterAssets = platforms.flatMap(platform => [platform.archive(version), platform.signature(version), `${platform.target}.pub`]);
+  const updaterAssets = platforms.flatMap(platform => [platform.archive, platform.signature, platform.publicKey]);
   const expected = [...new Set([...installers, ...updaterAssets])].sort();
   const existing = found.filter(name => name !== 'latest.json' && name !== 'SHA256SUMS.txt');
   if (JSON.stringify(existing) !== JSON.stringify(expected)) {
@@ -89,13 +64,13 @@ export function prepareAssets(directory, version, options = {}) {
 
   const signatures = new Map();
   for (const platform of platforms) {
-    const payload = readFileSync(validateFile(directory, platform.archive(version)));
-    const publicKey = readFileSync(validateFile(directory, `${platform.target}.pub`), "utf8").trim();
+    const payload = readFileSync(validateFile(directory, platform.archive));
+    const publicKey = readFileSync(validateFile(directory, platform.publicKey), "utf8").trim();
     const expectedKey = options.expectedPublicKey ?? (process.env.RELEASE_TAG ? process.env.TAURI_UPDATER_PUBLIC_KEY : undefined);
     if ((process.env.RELEASE_TAG && !expectedKey) || (expectedKey && publicKey !== expectedKey.trim())) throw new Error("Updater signature public key does not match release trust root");
-    const signature = readFileSync(validateFile(directory, platform.signature(version)), 'utf8').trim();
-    verifySignature(signature, publicKey, payload, version, platform.archive(version));
-    signatures.set(platform.target, signature);
+    const signature = readFileSync(validateFile(directory, platform.signature), 'utf8').trim();
+    verifySignature(signature, publicKey, payload, version, platform.archive);
+    signatures.set(platform.asset, signature);
   }
 
   const releaseBase = `https://github.com/${repository}/releases/download/v${version}/`;
@@ -103,10 +78,10 @@ export function prepareAssets(directory, version, options = {}) {
     version,
     notes: '',
     platforms: Object.fromEntries(platforms.map(platform => {
-      const filename = platform.archive(version);
-      return [platform.target, {
+      const filename = platform.archive;
+      return [platform.asset, {
         url: `${releaseBase}${encodeURIComponent(filename)}`,
-        signature: signatures.get(platform.target),
+        signature: signatures.get(platform.asset),
       }];
     })),
   };
