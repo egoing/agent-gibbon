@@ -41,6 +41,7 @@ struct Saved {
     scale: f64,
     alpha: f64,
 }
+#[derive(Clone)]
 struct Session {
     after_restore: Option<(Direction, f64, f64)>,
     windows: BTreeMap<String, Saved>,
@@ -459,6 +460,7 @@ pub(crate) fn show_frame(w: &WebviewWindow) -> Result<(), String> {
     w.show().map_err(err)?;
     Ok(())
 }
+#[derive(Clone)]
 struct EscapeGate {
     armed: bool,
 }
@@ -711,7 +713,9 @@ pub fn toggle(app: &tauri::AppHandle) -> Result<(), String> {
     let _update_activity = crate::updater::activity(app)?;
     crate::layout::overview::leave(app)?;
     crate::relation_prototype::transition_started(app);
-    let previous = app.state::<Stash>().session.lock().unwrap().take();
+    // Keep the current session available until every native restore step succeeds.
+    let state = app.state::<Stash>();
+    let previous = state.session.lock().unwrap().clone();
     if let Some(mut s) = previous {
         let restoring = !s.restoring;
         if !restoring {
@@ -747,20 +751,10 @@ pub fn toggle(app: &tauri::AppHandle) -> Result<(), String> {
                 from.insert(label.clone(), frame);
             }
         }
-        s.from = from.clone();
-        s.restoring = restoring;
-        s.flight = None;
-        s.animating = true;
-        s.started = Instant::now();
-        s.displayed = None;
-        app.state::<Stash>().session.lock().unwrap().replace(s);
-        if let Some(w) = app.get_webview_window(ICON) {
-            w.hide().map_err(err)?;
-        }
-        let mut entries: Vec<_> = from.into_iter().collect();
+        let mut entries: Vec<_> = from.iter().collect();
         entries.sort_by_key(|(label, _)| label.starts_with("capture-"));
         for (label, frame) in entries {
-            if let Some(w) = crate::web::managed_window(app, &label) {
+            if let Some(w) = crate::web::managed_window(app, label).filter(owns) {
                 geometry(&w, frame.rect, frame.scale)?;
                 alpha(&w, frame.alpha)?;
                 show_frame(&w)?;
@@ -769,6 +763,23 @@ pub fn toggle(app: &tauri::AppHandle) -> Result<(), String> {
                 #[cfg(windows)]
                 alpha(&w, frame.alpha)?;
             }
+        }
+        if let Some(w) = app.get_webview_window(ICON) {
+            w.hide().map_err(err)?;
+        }
+        let mut guard = state.session.lock().unwrap();
+        if let Some(current) = guard.as_mut() {
+            // Do not reclaim windows individually closed or released during native work.
+            s.windows
+                .retain(|label, _| current.windows.contains_key(label));
+            from.retain(|label, _| current.windows.contains_key(label));
+            s.from = from;
+            s.restoring = restoring;
+            s.flight = None;
+            s.animating = true;
+            s.started = Instant::now();
+            s.displayed = None;
+            *current = s;
         }
         return Ok(());
     }
