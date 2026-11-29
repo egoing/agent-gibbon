@@ -56,6 +56,8 @@ pub struct Operation {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repair_pending: Option<bool>,
     before: Config,
     after: Config,
     operations: Vec<Operation>,
@@ -125,11 +127,36 @@ pub fn recover(root: &Path, current: &Config) -> Result<()> {
     if !exists(&path) {
         return Ok(());
     }
-    let j: Journal =
+    let mut j: Journal =
         serde_json::from_slice(&fs::read(&path).map_err(|_| "스킬 복구 기록을 읽지 못했습니다")?)
             .map_err(|_| "스킬 복구 기록이 손상되었습니다")?;
     validate(&j)?;
-    if *current == j.after {
+    if j.before == j.after && *current == j.before {
+        // Older journals have no explicit repair phase. A remaining stage
+        // proves that the installer did not finish moving all replacements.
+        let pending = match j.repair_pending {
+            Some(pending) => pending,
+            None => {
+                let mut staged = false;
+                for stage in j.operations.iter().filter_map(|op| op.stage.as_ref()) {
+                    staged |= stage
+                        .try_exists()
+                        .map_err(|_| "스킬 배포본을 확인하지 못했습니다")?;
+                }
+                if staged {
+                    // Rollback removes stages. Keep its decision across another interruption.
+                    j.repair_pending = Some(true);
+                    write_json(&path, &j)?;
+                }
+                staged
+            }
+        };
+        if pending {
+            rollback(&j.operations)?;
+        } else {
+            cleanup(&j.operations)?;
+        }
+    } else if *current == j.after {
         cleanup(&j.operations)?;
     } else if *current == j.before {
         rollback(&j.operations)?;
@@ -194,7 +221,8 @@ pub fn transact(
             }
         }
     }
-    let journal = Journal {
+    let mut journal = Journal {
+        repair_pending: (before == after).then_some(true),
         before: before.clone(),
         after: after.clone(),
         operations,
@@ -214,7 +242,13 @@ pub fn transact(
                 fs::rename(stage, &op.dest).map_err(|_| "새 스킬을 설치하지 못했습니다")?;
             }
         }
-        write_json(&root.join("settings.json"), after)
+        if journal.repair_pending == Some(true) {
+            // Settings are already persisted. Commit the repair itself.
+            journal.repair_pending = Some(false);
+            write_json(&journal_path, &journal)
+        } else {
+            write_json(&root.join("settings.json"), after)
+        }
     })();
     if let Err(e) = result {
         rollback(&journal.operations)?;
@@ -254,6 +288,7 @@ mod tests {
                 },
             );
             let journal = Journal {
+                repair_pending: None,
                 before: before.clone(),
                 after: after.clone(),
                 operations: vec![op],
@@ -289,6 +324,7 @@ mod tests {
             },
         );
         let journal = Journal {
+            repair_pending: None,
             before: before.clone(),
             after,
             operations: vec![op],
