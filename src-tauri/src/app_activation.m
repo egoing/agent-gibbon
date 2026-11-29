@@ -59,14 +59,26 @@ static void cancelManagerRestore(void) {
     }
 }
 
+// A queued completion belongs to one focus request. Superseding that request
+// must also replace its passive marker, since its queued reset will no longer run.
+typedef NS_ENUM(NSUInteger, JajanFocusTurn) {
+    JajanNormalTurn,
+    JajanPassiveTurn,
+};
+static NSUInteger beginFocusTurn(JajanFocusTurn turn) {
+    ++generation;
+    passiveTurn = turn == JajanPassiveTurn;
+    cancelManagerRestore();
+    return generation;
+}
+
 // Content selection intentionally focuses the editor/overlay. Consume the
 // resulting activation notification instead of interpreting it as Command-Tab.
 // This marker follows the activation request, not an arbitrary queue-turn delay.
 void jajan_activation_focus_content(void *pointer) {
     NSCAssert(NSThread.isMainThread, @"Content focus is main-thread only");
     NSWindow *window = (__bridge NSWindow *)pointer;
-    ++generation;
-    cancelManagerRestore();
+    beginFocusTurn(JajanNormalTurn);
     contentActivation = !NSApp.active;
     [window makeKeyAndOrderFront:nil];
     // Keep the existing pre-macOS-14 explicit capture/editor focus behavior.
@@ -123,11 +135,9 @@ void jajan_add_dock_window(void *menuPointer, void *windowPointer,
 // Complete this explicit focus request on the native completion notification,
 // but never after a subsequent user input or application switch.
 void jajan_activation_focus_manager(void *pointer) {
-    ++generation; // An explicit manager selection supersedes a pending memo close.
-    passiveTurn = NO;
+    beginFocusTurn(JajanNormalTurn); // Supersede a pending memo close.
     contentActivation = NO;
     NSWindow *window = (__bridge NSWindow *)pointer;
-    cancelManagerRestore();
     if (window.miniaturized) {
         NSUInteger ticket = generation;
         __weak NSWindow *weakWindow = window;
@@ -145,8 +155,7 @@ void jajan_activation_focus_manager(void *pointer) {
 
 void jajan_activation_preserve_focus(void) {
     NSCAssert([NSThread isMainThread], @"Activation state is main-thread only");
-    NSUInteger ticket = ++generation;
-    passiveTurn = YES;
+    NSUInteger ticket = beginFocusTurn(JajanPassiveTurn);
     dispatch_async(dispatch_get_main_queue(), ^{
         if (generation == ticket) passiveTurn = NO;
     });
@@ -236,18 +245,14 @@ void jajan_activation_install(void (*callback)(void)) {
             (void)notification;
             activatingWithMouse = NO;
             contentActivation = NO;
-            ++generation; // Never complete an old selection after switching away.
-            passiveTurn = NO;
-            cancelManagerRestore();
+            beginFocusTurn(JajanNormalTurn);
         }];
     NSEventMask clicks = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown |
         NSEventMaskOtherMouseDown;
     mouseMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:clicks | NSEventMaskKeyDown
         handler:^NSEvent *(NSEvent *event) {
             contentActivation = NO;
-            ++generation; // A direct window click takes precedence over selection.
-            passiveTurn = NO;
-            cancelManagerRestore();
+            beginFocusTurn(JajanNormalTurn);
             return event;
         }];
     activeObserver = [center addObserverForName:NSApplicationDidBecomeActiveNotification
