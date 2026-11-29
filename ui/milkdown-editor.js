@@ -1,7 +1,11 @@
 import './editor-compat.js';
+import { insertLiteral, pasteClipboard } from './editor-paste.js';
 import { Editor, rootCtx, defaultValueCtx, editorViewCtx, editorViewOptionsCtx, parserCtx, serializerCtx } from '@milkdown/core';
 import { commonmark, imageSchema, linkSchema } from '@milkdown/preset-commonmark';
-import { gfm } from '@milkdown/preset-gfm';
+import { createTableMenu } from './editor-table-menu.js';
+import { createInsertMenu } from './editor-insert-menu.js';
+import { addRowWithAlignment, createTable, gfm } from '@milkdown/preset-gfm';
+import { selectedRect } from '@milkdown/prose/tables';
 import { history } from '@milkdown/plugin-history';
 import { $prose } from '@milkdown/utils';
 import { Plugin, PluginKey, EditorState, TextSelection } from '@milkdown/prose/state';
@@ -30,16 +34,24 @@ const inertLink = linkSchema.extendSchema(previous => ctx => ({
 
 export async function createMemoEditor(root, onChange) {
   let editor, view, baseDoc, baseMarkdown = '', baseRevision = -1;
-  let loading = true, locked = false, protectedSource = false, decorations = DecorationSet.empty;
+  let loading = true, locked = false, sourceMode = false, decorations = DecorationSet.empty;
   let composition = false, restoreInputFocus = false, pendingWrite = false;
-  let formatMenu;
+  let formatMenu, insertMenu, tableMenu;
   const restoredFrom = new PluginKey('restoredDraftOrigin');
   const status = () => ({
     dirty: !!baseDoc && !view.state.doc.eq(baseDoc),
     composing: composition || !!view?.composing,
-    protected: protectedSource, revision: baseRevision, draftRevision: view && restoredFrom.getState(view.state),
+    sourceMode, revision: baseRevision, draftRevision: view && restoredFrom.getState(view.state),
   });
   const changed = () => { if (!loading && view) onChange(status()); };
+  function tableView() {
+    const dom = document.createElement('div');
+    dom.className = 'editor-table-scroll';
+    const table = document.createElement('table');
+    const contentDOM = table.createTBody();
+    dom.append(table);
+    return { dom, contentDOM };
+  }
   function taskView(node, editorView, getPos) {
     const dom = document.createElement('li');
     const button = document.createElement('button');
@@ -56,18 +68,54 @@ export async function createMemoEditor(root, onChange) {
       dom.dataset.itemType = task ? 'task' : 'list';
       dom.dataset.checked = String(node.attrs.checked);
       button.setAttribute('aria-checked', String(!!node.attrs.checked));
-      button.disabled = locked || protectedSource;
+      button.disabled = locked || sourceMode;
       return true;
     }
     update(node);
     button.addEventListener('mousedown', event => event.preventDefault());
     button.addEventListener('click', event => {
       event.preventDefault();
-      if (locked || protectedSource || composition || editorView.composing) return;
+      if (locked || sourceMode || composition || editorView.composing) return;
       const pos = getPos();
       if (typeof pos === 'number') editorView.dispatch(editorView.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, checked: !node.attrs.checked }));
     });
     return { dom, contentDOM, update, stopEvent: event => button.contains(event.target), ignoreMutation: mutation => mutation.type === 'attributes' && (mutation.target === dom || mutation.target === button) };
+  }
+  function canEditFocused(target) {
+    return !locked && !composition && !target.composing && target.hasFocus();
+  }
+  function exitFinalBlock(target, event) {
+    if (sourceMode) return false;
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowDown') return false;
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing ||
+        event.keyCode === 229 || !canEditFocused(target)) return false;
+
+    const { doc, selection, schema } = target.state;
+    const cursor = selection.$cursor;
+    // At the document's last text position only closing node boundaries remain.
+    if (!cursor || cursor.pos + cursor.depth !== doc.content.size) return false;
+    let inTableOrCode = false;
+    for (let depth = cursor.depth; depth > 0; depth--) {
+      const type = cursor.node(depth).type;
+      if (type === schema.nodes.table || type === schema.nodes.code_block) {
+        inTableOrCode = true;
+        break;
+      }
+    }
+    if (!inTableOrCode) return false;
+
+    const end = doc.content.size;
+    const tr = closeHistory(target.state.tr).insert(end, schema.nodes.paragraph.create());
+    tr.setSelection(TextSelection.create(tr.doc, end + 1));
+    event.preventDefault();
+    target.dispatch(tr.scrollIntoView());
+    return true;
+  }
+  async function pastePlain(target) {
+    if (!canEditFocused(target)) return;
+    const { doc, selection } = target.state;
+    const text = await window.__TAURI__.clipboardManager.readText();
+    if (canEditFocused(target) && target.state.doc === doc && target.state.selection.eq(selection)) insertLiteral(target, text);
   }
   const integration = $prose(() => new Plugin({
     key: restoredFrom,
@@ -87,21 +135,39 @@ export async function createMemoEditor(root, onChange) {
         return origin;
       },
     },
-    filterTransaction: transaction => !transaction.docChanged || (!locked && !protectedSource),
+    filterTransaction: tr => !tr.docChanged || (!locked && (!sourceMode ||
+      (tr.doc.childCount === 1 && tr.doc.firstChild.type === tr.doc.type.schema.nodes.code_block))),
     props: {
       decorations: () => decorations,
-      handlePaste(editorView, event) {
-        event.preventDefault();
-        if (!locked && !protectedSource && !composition && !editorView.composing) {
-          const text = event.clipboardData?.getData('text/plain') || '';
-          if (text) editorView.dispatch(editorView.state.tr.insertText(text));
-        }
-        return true;
-      },
+      handleTextInput: (_view, from, to, text) => insertMenu?.input(from, to, text) ?? false,
       handleDrop(_view, event) { event.preventDefault(); return true; },
       handleDOMEvents: {
-        compositionstart() { composition = true; formatMenu?.hide(); changed(); return false; },
-        compositionend() { composition = false; setTimeout(changed, 50); return false; },
+        paste(editorView, event) {
+          event.preventDefault();
+          if (canEditFocused(editorView)) pasteClipboard(editorView, event.clipboardData, text => editor.action(ctx => ctx.get(parserCtx)(text)));
+          return true;
+        },
+        keydown(editorView, event) {
+          if (sourceMode && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey &&
+              event.key.toLowerCase() === 'a' && canEditFocused(editorView)) {
+            event.preventDefault();
+            const { doc, tr } = editorView.state;
+            editorView.dispatch(tr.setSelection(TextSelection.create(doc, 1, doc.content.size - 1)));
+            return true;
+          }
+          if (sourceMode && event.key === 'Enter' && !event.isComposing && event.keyCode !== 229 && canEditFocused(editorView)) {
+            event.preventDefault();
+            editorView.dispatch(editorView.state.tr.insertText('\n').scrollIntoView());
+            return true;
+          }
+          if (insertMenu?.keydown(event) || exitFinalBlock(editorView, event)) return true;
+          if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey || event.key.toLowerCase() !== 'v') return false;
+          event.preventDefault();
+          pastePlain(editorView);
+          return true;
+        },
+        compositionstart() { composition = true; tableMenu?.hide(); formatMenu?.hide(); insertMenu?.hide(); changed(); return false; },
+        compositionend() { composition = false; setTimeout(() => { insertMenu?.update(); tableMenu?.update(); changed(); }, 50); return false; },
       },
     },
     view: () => ({ update(current, previous) {
@@ -110,45 +176,71 @@ export async function createMemoEditor(root, onChange) {
         changed();
       }
       formatMenu?.update();
+      insertMenu?.update();
+      tableMenu?.update();
     } }),
   }));
   editor = await Editor.make().config(ctx => {
     ctx.set(rootCtx, root); ctx.set(defaultValueCtx, '');
     ctx.update(editorViewOptionsCtx, options => ({
-      ...options, editable: () => !locked && !protectedSource,
+      ...options, editable: () => !locked,
       attributes: () => ({ role: 'textbox', 'aria-label': window.jajanLanguage.t('메모 본문'), 'aria-multiline': 'true', spellcheck: 'false' }),
-      nodeViews: { list_item: taskView },
+      nodeViews: { list_item: taskView, table: tableView },
     }));
   }).use(commonmark).use(gfm).use(inertImage).use(inertLink).use(history).use(integration).create();
   view = editor.action(ctx => ctx.get(editorViewCtx));
   view.dom.id = 'memo-editor';
+  window.addEventListener('jajan-paste-plain', () => pastePlain(view));
   window.jajanLanguage.bind(view.dom, 'aria-label', '메모 본문');
-  formatMenu = createFormatMenu(view, root, () => !locked && !protectedSource && !status().composing);
+  formatMenu = createFormatMenu(view, root, () => !locked && !sourceMode && !status().composing);
+  insertMenu = createInsertMenu(view, root.parentElement, () => !locked && !sourceMode && !status().composing, () => editor.action(ctx => createTable(ctx, 2, 2)));
+  tableMenu = createTableMenu(view, root.parentElement, () => !locked && !sourceMode && !status().composing,
+    (state, dispatch) => editor.action(ctx => {
+      const rect = selectedRect(state);
+      dispatch(addRowWithAlignment(ctx, state.tr, rect, rect.bottom));
+    }));
+  const refreshLanguage = () => { view.setProps({}); tableMenu.update(); };
+  window.addEventListener('jajan-language-change', refreshLanguage);
   loading = false;
 
   function load(note) {
     const scroll = root.parentElement.scrollTop;
     loading = true;
     try {
-      let doc = editor.action(ctx => ctx.get(parserCtx)(note.markdown));
-      if (!doc) throw new Error('메모 원문을 읽지 못했습니다');
-      const serialized = editor.action(ctx => ctx.get(serializerCtx)(doc));
-      protectedSource = !preservesMarkdown(note.markdown, serialized);
-      if (protectedSource) doc = view.state.schema.node('doc', null, [view.state.schema.node('code_block', { language: '' }, note.markdown ? view.state.schema.text(note.markdown) : undefined)]);
+      let doc;
+      try {
+        doc = editor.action(ctx => ctx.get(parserCtx)(note.markdown));
+        if (!doc) throw new Error('메모 원문을 읽지 못했습니다');
+        // Milkdown folds a standalone trailing <br> into an empty paragraph and
+        // omits the final typing paragraph when serializing. Keep an explicit
+        // saved blank line separate from that typing area on subsequent saves.
+        const last = doc.lastChild;
+        if (last?.type === doc.type.schema.nodes.paragraph && !last.content.size &&
+            /(?:^|\n)[ \t]*<br[ \t]*\/?[ \t]*>[ \t\r\n]*$/i.test(note.markdown)) {
+          doc = doc.copy(doc.content.addToEnd(last.type.create()));
+        }
+        const serialized = editor.action(ctx => ctx.get(serializerCtx)(doc));
+        sourceMode = !preservesMarkdown(note.markdown, serialized);
+      } catch {
+        sourceMode = true;
+      }
+      if (sourceMode) doc = view.state.schema.node('doc', null, [view.state.schema.node('code_block', { language: '' }, note.markdown ? view.state.schema.text(note.markdown) : undefined)]);
       const position = value => doc.resolve(Math.min(value, doc.content.size));
       const selection = TextSelection.between(position(view.state.selection.anchor), position(view.state.selection.head));
       // A new external base has a new undo history. Never undo across revisions.
       view.updateState(EditorState.create({ doc, schema: view.state.schema, plugins: view.state.plugins, selection }));
       baseDoc = doc; baseMarkdown = note.markdown; baseRevision = note.revision;
       decorations = DecorationSet.empty;
-      view.setProps({ editable: () => !locked && !protectedSource });
-      view.dom.setAttribute('aria-readonly', String(protectedSource || locked));
+      view.setProps({ editable: () => !locked });
+      view.dom.setAttribute('aria-readonly', String(locked));
       formatMenu.hide();
+      insertMenu.hide();
       root.parentElement.scrollTop = scroll;
     } finally { loading = false; }
+    insertMenu.update();
     return status();
   }
-  const draftSnapshot = () => ({ doc: view.state.doc, revision: restoredFrom.getState(view.state) ?? baseRevision });
+  const draftSnapshot = () => ({ sourceMode, doc: view.state.doc, revision: restoredFrom.getState(view.state) ?? baseRevision });
   return {
     status,
     sync(note) {
@@ -163,7 +255,7 @@ export async function createMemoEditor(root, onChange) {
       return draft;
     },
     restore(draft) {
-      if (locked || pendingWrite || protectedSource || status().composing || status().dirty) return false;
+      if (locked || pendingWrite || draft.sourceMode !== sourceMode || status().composing || status().dirty) return false;
       if (view.state.doc.eq(draft.doc)) return true;
       const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, draft.doc.content);
       view.dispatch(closeHistory(tr).setMeta(restoredFrom, draft.revision));
@@ -171,7 +263,7 @@ export async function createMemoEditor(root, onChange) {
     },
     markdown() {
       if (status().composing) throw new Error('한글 조합을 마친 뒤 저장해 주세요');
-      if (protectedSource) throw new Error('보존할 수 없는 문법이 있어 원문을 보호하고 있습니다');
+      if (sourceMode) return view.state.doc.firstChild.textContent;
       return status().dirty ? editor.action(ctx => ctx.get(serializerCtx)(view.state.doc)) : baseMarkdown;
     },
     capture() { return { ...draftSnapshot(), markdown: this.markdown() }; },
@@ -186,15 +278,17 @@ export async function createMemoEditor(root, onChange) {
     lock(value) {
       if (value) restoreInputFocus = view.hasFocus();
       locked = value;
-      view.setProps({ editable: () => !locked && !protectedSource });
-      view.dom.setAttribute('aria-readonly', String(locked || protectedSource));
-      root.querySelectorAll('.editor-task').forEach(button => { button.disabled = locked || protectedSource; });
+      view.setProps({ editable: () => !locked });
+      view.dom.setAttribute('aria-readonly', String(locked));
+      root.querySelectorAll('.editor-task').forEach(button => { button.disabled = locked || sourceMode; });
       if (!value && restoreInputFocus && document.activeElement === document.body && document.hasFocus()) view.focus();
       if (!value) restoreInputFocus = false;
       formatMenu.update();
+      insertMenu.update();
+      tableMenu.update();
     },
     highlight(html) {
-      if (status().dirty || status().composing || protectedSource) return;
+      if (status().dirty || status().composing || sourceMode) return;
       // Rust owns the sanitized diff. Map visible text to document positions;
       // deleted text is an inert decoration, never part of the editable document.
       const source = document.createElement('div'); source.innerHTML = html;
@@ -240,6 +334,6 @@ export async function createMemoEditor(root, onChange) {
       view.setProps({});
     },
     focus: () => view.focus(),
-    destroy: () => { formatMenu.destroy(); return editor.destroy(); },
+    destroy: () => { window.removeEventListener('jajan-language-change', refreshLanguage); formatMenu.destroy(); insertMenu.destroy(); tableMenu.destroy(); return editor.destroy(); },
   };
 }

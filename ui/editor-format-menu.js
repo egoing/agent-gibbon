@@ -1,3 +1,5 @@
+import { sanitizeLinkHref } from '@milkdown/preset-commonmark';
+import { closeHistory } from '@milkdown/prose/history';
 import { toggleMark, setBlockType } from '@milkdown/prose/commands';
 
 // This toolbar edits the existing ProseMirror selection; it never owns a draft.
@@ -8,7 +10,7 @@ export function createFormatMenu(view, root, enabled) {
   menu.setAttribute('role', 'toolbar'); window.jajanLanguage.bind(menu, 'aria-label', '선택한 글자 서식');
   const actions = [
     ['굵게', 'B', 'strong'], ['기울임', 'I', 'emphasis'], ['취소선', 'S', 'strike_through'],
-    ['코드', '코드', 'inlineCode'], ['큰제목', '큰제목', 1], ['작은제목', '작은제목', 2], ['본문', 'P', 0],
+    ['코드', '코드', 'inlineCode'], ['큰제목', '큰제목', 1], ['작은제목', '작은제목', 2], ['본문', 'P', 0], ['링크 추가', '링크 추가', 'link'],
   ];
   const buttons = actions.map(([label, text, type]) => {
     const button = document.createElement('button');
@@ -17,6 +19,7 @@ export function createFormatMenu(view, root, enabled) {
     button.addEventListener('mousedown', event => event.preventDefault());
     button.addEventListener('click', () => {
       if (!enabled()) return;
+      if (type === 'link') { openLink(); return; }
       const command = typeof type === 'number'
         ? setBlockType(type ? view.state.schema.nodes.heading : view.state.schema.nodes.paragraph, type ? { level: type } : undefined)
         : toggleMark(view.state.schema.marks[type]);
@@ -25,16 +28,69 @@ export function createFormatMenu(view, root, enabled) {
     });
     menu.appendChild(button); return button;
   });
+  const form = document.createElement('form');
+  form.className = 'selection-link-form';
+  form.hidden = true;
+  const address = document.createElement('input');
+  address.type = 'text'; address.inputMode = 'url'; address.required = true;
+  address.autocomplete = 'off'; address.spellcheck = false;
+  for (const field of ['placeholder', 'aria-label']) window.jajanLanguage.bind(address, field, '링크 주소');
+  const apply = document.createElement('button'), cancel = document.createElement('button');
+  apply.type = 'submit'; cancel.type = 'button';
+  window.jajanLanguage.bind(apply, 'textContent', '적용');
+  window.jajanLanguage.bind(cancel, 'textContent', '취소');
+  form.append(address, apply, cancel);
+  menu.append(form);
+  let target;
+  function closeLink() {
+    target = null;
+    form.hidden = true;
+    buttons.forEach(button => { button.hidden = false; });
+  }
+  function openLink() {
+    const { selection, doc, schema } = view.state;
+    target = { selection, doc };
+    const existing = schema.marks.link.isInSet(selection.$from.nodeAfter?.marks || []);
+    address.setCustomValidity('');
+    address.value = existing?.attrs.href || '';
+    buttons.forEach(button => { button.hidden = true; });
+    form.hidden = false;
+    address.focus(); address.select(); update();
+  }
+  function cancelLink() { closeLink(); view.focus(); update(); }
+  cancel.addEventListener('click', cancelLink);
+  address.addEventListener('input', () => address.setCustomValidity(''));
+  form.addEventListener('keydown', event => {
+    event.stopPropagation();
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') { event.preventDefault(); cancelLink(); }
+  });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!target || !enabled() || target.doc !== view.state.doc || !target.selection.eq(view.state.selection)) return hide();
+    const href = sanitizeLinkHref(address.value);
+    if (!href) {
+      address.setCustomValidity(window.jajanLanguage.t('링크 주소를 확인해 주세요'));
+      address.reportValidity();
+      return;
+    }
+    const { from, to } = target.selection;
+    const mark = view.state.schema.marks.link.create({ href });
+    closeLink();
+    view.dispatch(closeHistory(view.state.tr).addMark(from, to, mark));
+    view.focus(); update();
+  });
   document.body.appendChild(menu);
   const viewport = root.parentElement;
   function update() {
     const { selection, doc, schema } = view.state;
+    if (target && (target.doc !== doc || !target.selection.eq(selection))) closeLink();
     if (!enabled() || !document.hasFocus() || selection.empty || dismissedSelection?.eq(selection) || !view.hasFocus() && !menu.contains(document.activeElement) || !view.dom.getClientRects().length || !doc.textBetween(selection.from, selection.to).trim()) {
-      menu.hidden = true; return;
+      hide(); return;
     }
     const bounds = viewport.getBoundingClientRect();
     const first = view.coordsAtPos(selection.from), last = view.coordsAtPos(selection.to);
-    if (bounds.height < 26 || last.bottom < bounds.top || first.top > bounds.bottom) { menu.hidden = true; return; }
+    if (bounds.height < 26 || last.bottom < bounds.top || first.top > bounds.bottom) { hide(); return; }
     menu.style.maxWidth = `${Math.max(0, bounds.width - 8)}px`;
     menu.hidden = false;
     buttons.forEach((button, index) => {
@@ -52,7 +108,7 @@ export function createFormatMenu(view, root, enabled) {
     menu.style.left = `${left}px`;
     menu.style.top = `${Math.max(bounds.top, Math.min(preferredTop, bounds.bottom - rect.height))}px`;
   }
-  function hide() { menu.hidden = true; }
+  function hide() { closeLink(); menu.hidden = true; }
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismissedSelection = view.state.selection; hide(); view.focus(); return; }
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -68,13 +124,13 @@ export function createFormatMenu(view, root, enabled) {
   view.dom.addEventListener('keydown', keyboard);
   document.addEventListener('selectionchange', update);
   document.addEventListener('focusin', update);
-  viewport.addEventListener('scroll', update, { passive: true });
+  viewport.addEventListener('scroll', update, { passive: true, capture: true });
   window.addEventListener('resize', update); window.addEventListener('blur', hide);
   const observer = new MutationObserver(update);
   observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   return { update, hide, destroy() {
     menu.remove(); observer.disconnect(); view.dom.removeEventListener('keydown', keyboard);
     document.removeEventListener('selectionchange', update); document.removeEventListener('focusin', update);
-    viewport.removeEventListener('scroll', update); window.removeEventListener('resize', update); window.removeEventListener('blur', hide);
+    viewport.removeEventListener('scroll', update, true); window.removeEventListener('resize', update); window.removeEventListener('blur', hide);
   } };
 }

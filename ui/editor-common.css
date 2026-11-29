@@ -1,0 +1,77 @@
+/* Both editor hosts inherit their text size and palette from their window. */
+#memo-editor, .selection-format {
+  --editor-background: var(--background, var(--manager-modal));
+  --editor-foreground: var(--foreground, var(--manager-text));
+  --editor-border: var(--border, var(--manager-border));
+  --editor-panel: var(--panel, color-mix(in srgb, var(--manager-text) 12%, var(--manager-bg)));
+}
+
+#memo-editor { line-height: 1.4; letter-spacing: -.025em; }
+#memo-editor :is(h1,h2,h3,h4,h5,h6) { line-height: 1.3; margin: 5px 0 3px; }
+#memo-editor h1 { font-size: 1.25em; }
+#memo-editor h2 { font-size: 1.167em; }
+#memo-editor h3 { font-size: 1.083em; }
+#memo-editor p { margin: 3px 0; }
+#memo-editor pre { white-space: pre; overflow: auto; background: var(--editor-panel); padding: 4px; border-radius: 3px; margin: 4px 0; }
+#memo-editor code { font-size: .917em; letter-spacing: 0; background: var(--editor-panel); padding: 0 2px; }
+#memo-editor pre code { padding: 0; background: transparent; }
+#memo-editor blockquote { margin: 4px 0; padding-inline-start: 5px; border-inline-start: 2px solid currentColor; }
+#memo-editor table { border-collapse: collapse; font-size: .917em; }
+#memo-editor :is(td, th) { border: 1px solid var(--editor-border); padding: 1px 3px; }
+#memo-editor a { color: inherit; }
+#memo-editor hr { border: 0; border-top: 1px solid var(--editor-border); margin: 4px 0; }
+
+#memo-editor { white-space: pre-wrap; overflow-wrap: anywhere; outline: none; user-select: text; -webkit-user-select: text; cursor: text; }
+#memo-editor > p + p { margin-top: 1em; }
+#memo-editor > :first-child { margin-top: 0; }
+#memo-editor .ProseMirror-selectednode { outline: 1px solid var(--editor-border); }
+#memo-editor .ProseMirror-trailingBreak { display: initial; }
+#memo-editor li.task-item { position: relative; list-style: none; margin-left: -17px; padding-left: 17px; }
+#memo-editor .editor-task { display: inline-flex; align-items: center; justify-content: center; color: inherit; background: transparent; position: absolute; left: 0; top: .22em; width: .85em; height: .85em; min-width: 0; padding: 0; border: 1px solid currentColor; border-radius: 1px; }
+#memo-editor .editor-task[aria-checked=true]::after { content: ''; width: .3em; height: .5em; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-.08em) rotate(45deg); }
+#memo-editor [data-inert-link] { text-decoration: underline; }
+#memo-editor [data-inert-image] { opacity: .7; }
+#memo-editor :is(.change-added, .change-modified, .change-removed) { border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+#memo-editor .change-added { background: #d7f2df; color: #14532d; }
+#memo-editor .change-modified { background: #fff0c2; color: #714600; }
+#memo-editor .change-removed { background: #fbe0e3; color: #8b2635; text-decoration: line-through; }
+#memo-editor img.ProseMirror-separator { display: inline !important; border: none !important; margin: 0 !important; width: 1px !important; height: 1px !important; }
+
+.selection-format { position: fixed; z-index: 10; display: flex; gap: 1px; max-width: calc(100vw - 8px); padding: 2px; overflow-x: auto; background: var(--editor-background); color: var(--editor-foreground); border: 1px solid var(--editor-border); border-radius: 4px; box-shadow: 0 2px 5px #0002; user-select: none; -webkit-user-select: none; cursor: default; }
+.selection-format button { appearance: none; border: 0; border-radius: 3px; background: transparent; color: inherit; flex: none; width: auto; min-width: 24px; height: 22px; padding: 0 3px; white-space: nowrap; font-size: 11px; }
+.selection-format button[aria-pressed=true]:enabled { color: var(--editor-background); background: var(--editor-foreground); }
+
+.insert-menu button[aria-selected=true]:enabled { background: var(--editor-panel); }
+.selection-format button:focus-visible { outline: 2px solid color-mix(in srgb, var(--editor-foreground) 28%, transparent); outline-offset: -2px; }
+.selection-format button[data-format=strong] { font-weight: 700; }
+.selection-format button[data-format=emphasis] { font-style: italic; }
+.selection-format button[data-format=strike_through] { text-decoration: line-through; }
+@media (forced-colors: active) { .selection-format button:focus-visible { outline-color: Highlight; } }
+
+.selection-format button:enabled:hover { background: var(--editor-panel); }
+.selection-format button:enabled:active { box-shadow: inset 0 0 0 1px currentColor; }
+.selection-format button:disabled { background: transparent; opacity: .5; cursor: default; }
+
+/* Memo windows and the manager detail pane use the same table viewport. */
+#memo-editor .editor-table-scroll { min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+#memo-editor table { max-width: 100%; }
+#memo-editor :is(th, td) { min-width: max(120px, 8em); overflow-wrap: anywhere; height: 36px; }
+
+@media (forced-colors: active) {
+  .insert-menu button[aria-selected=true]:enabled { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
+
+#memo-editor :is(ul, ol) { margin: 3px 0; padding-inline-start: 17px; }
+#memo-editor li { margin: 1px 0; line-height: 1.4; }
+#memo-editor li > div > p { margin: 0; }
+#memo-editor ul > li[data-item-type="list"] > div { margin-inline-start: -0.35em; }
+#memo-editor { caret-color: currentColor; }
+.slash-hint {
+  position: fixed; text-align: right; padding-left: 1em; overflow: hidden; white-space: nowrap;
+  font-size: .85em; opacity: .65; pointer-events: none; user-select: none;
+}
+.table-edit { flex-direction: column; align-items: stretch; overflow-y: auto; }
+.table-edit > div:not([hidden]) { display: flex; flex-direction: column; }
+
+.selection-link-form:not([hidden]) { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.selection-link-form input { min-width: 0; width: 14em; font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; }

@@ -799,6 +799,13 @@ fn serve(endpoint: ipc::Endpoint, initial_open: bool) -> Result<(), String> {
                 }
             }
         })
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == "editor-paste-plain" {
+                if let Some(window) = app.get_focused_window().and_then(|w| app.get_webview_window(w.label())) {
+                    let _ = window.eval("window.dispatchEvent(new Event('jajan-paste-plain'))");
+                }
+            }
+        })
         .on_window_event(|win, event| {
             monitor_layout::native_event(win, event);
             if matches!(event, tauri::WindowEvent::Destroyed) {

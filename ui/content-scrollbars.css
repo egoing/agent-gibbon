@@ -1,0 +1,18 @@
+/* Match the memo thumb while keeping native scrolling in nested panes. */
+@media (forced-colors: none) {
+  ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+    background: transparent;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-thumb {
+    min-width: 24px;
+    min-height: 24px;
+    border: 3px solid transparent;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--foreground, var(--manager-text)) 65%, var(--background, var(--manager-bg))) padding-box;
+  }
+}
