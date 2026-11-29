@@ -731,7 +731,7 @@ fn evaluate_ready_later(app: &tauri::AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        evaluate_ready(&app, true);
+        evaluate_ready(&app);
     });
 }
 
@@ -748,7 +748,7 @@ fn preflight_reason(app: &tauri::AppHandle) -> Option<String> {
     crate::update_restore::check(app).err()
 }
 
-fn evaluate_ready(app: &tauri::AppHandle, try_automatic_install: bool) {
+fn evaluate_ready(app: &tauri::AppHandle) {
     if !enabled() || crate::privacy::onboarding_required(app) {
         return;
     }
@@ -765,7 +765,7 @@ fn evaluate_ready(app: &tauri::AppHandle, try_automatic_install: bool) {
     let native_reason = preflight_reason(app);
     let idle = idle_seconds();
     let idle_ready = crate::update_policy::idle_hold_reason(idle, IDLE_SECONDS).is_none();
-    if try_automatic_install && native_reason.is_none() && idle_ready {
+    if native_reason.is_none() && idle_ready {
         // Attempt immediately after verification once idle is already met.
         // install() repeats every safety check before writing state or restart.
         let _ = install(app, InstallRequest::Background);
@@ -1398,8 +1398,7 @@ pub fn initialize(app: &tauri::AppHandle) {
                 });
             }
             // Restoring verified bytes does not grant permission to interrupt input.
-            let _ = install(&app, InstallRequest::Background);
-            evaluate_ready(&app, false);
+            evaluate_ready(&app);
             std::thread::sleep(Duration::from_secs(RETRY_SECONDS));
         }
     });
