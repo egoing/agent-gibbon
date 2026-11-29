@@ -100,6 +100,11 @@ function setInfo(info){
   else window.jajanLanguage.raw(title, 'textContent', program || info.title);
 
 }
+function startStillOwnsFocus(trigger) {
+  // Hiding Welcome can move focus from its Run button to the document body.
+  return Boolean(trigger) && document.hasFocus()
+    && (document.activeElement === trigger || document.activeElement === document.body);
+}
 async function start(choice, trigger, plan, execRequest){
   if(started||starting||ended)return;
   if(!restoreSupported && (plan !== undefined || choice === 'auto-monitor')){
@@ -147,9 +152,9 @@ async function start(choice, trigger, plan, execRequest){
     loading.hidden=true;
     terminalHost.inert=false;
     window.jajanLanguage.bind(status, 'textContent', '');measure();
-    if(trigger && document.hasFocus() && (document.activeElement===trigger || document.activeElement===document.body))terminal.focus();
+    if(startStillOwnsFocus(trigger))terminal.focus();
   }catch(e){
-    const restoreFocus=trigger && document.hasFocus() && (document.activeElement===trigger || document.activeElement===document.body);
+    const restoreFocus=startStillOwnsFocus(trigger);
     loading.hidden=true;
     terminalHost.hidden=true;
     welcomeSurface.hidden=automated || Boolean(pendingExecution);
