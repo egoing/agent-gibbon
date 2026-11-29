@@ -92,14 +92,16 @@ test('editor keeps native copy while toolbar commands and the button copy the wh
     });
     return prevented;
   }
+  app.element('checkbox').parentElement = app.element('memo-editor');
   for (const type of ['keydown', 'copy']) {
     assert.equal(copyCommand(type, 'memo-editor'), false);
+    assert.equal(copyCommand(type, 'checkbox'), true);
     assert.equal(copyCommand(type, 'copy'), true);
   }
   app.state.focusedElement = 'memo-editor';
   await app.element('copy').listeners.click();
   assert.deepEqual(app.calls.filter(([name]) => name === 'clipboard-text').map(([, text]) => text),
-    ['작성중', '작성중', '작성중']);
+    Array(5).fill('작성중'));
   assert.equal(app.calls.some(([name]) => name === 'save_note'), false);
 });
 test('image notes keep native copy and shortcut export with no text editor',async()=>{

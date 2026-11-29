@@ -8,8 +8,8 @@ export async function setup(initial = {}, state = {}, platform = 'MacIntel') {
   const nativeTargets = {};
   const elements = new Map(), calls = [], timers = [], events = {}, nativeEvents = {}, classes = new Set(), styles = {};
   const element = id => {
-    if (!elements.has(id)) elements.set(id, { hidden: false, disabled: false, listeners: {}, attributes: {}, style: {},
-      closest(selector) { return selector === '#' + id ? this : null; },
+    if (!elements.has(id)) elements.set(id, { id, hidden: false, disabled: false, listeners: {}, attributes: {}, style: {},
+      closest(selector) { return selector === '#' + id ? this : this.parentElement?.closest(selector) ?? null; },
       addEventListener(type, handler) { this.listeners[type] = handler; },
       setAttribute(k,v) { this.attributes[k]=v; }, removeAttribute(k) { delete this.attributes[k]; },
       getBoundingClientRect: () => ({ width: 298, height: id === 'controls' ? 22 : 120 }),

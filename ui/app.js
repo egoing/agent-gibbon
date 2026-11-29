@@ -371,7 +371,7 @@ if (isMac && typeof ResizeObserver !== 'undefined') {
 $('close').addEventListener('click', () => flushAnd('close_note'));
 function handleMemoCopy(event) {
   if (!latestNote) return;
-  const editingText = !latestNote.capture && document.activeElement?.closest('#memo-editor');
+  const editingText = !latestNote.capture && document.activeElement?.id === 'memo-editor';
   if (editingText || document.activeElement?.closest('.selection-link-form') ||
       event.target?.closest?.('.selection-link-form')) return;
   event.preventDefault();
