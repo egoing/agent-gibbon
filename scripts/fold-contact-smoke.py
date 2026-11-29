@@ -12,7 +12,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = str(ROOT / 'scripts/jajan-dev')
-BINARY = str(ROOT / 'src-tauri/target/debug/jajan')
+BINARY = json.loads(subprocess.check_output(['node', ROOT / 'scripts/dev.mjs', 'info']))['binary']
 
 def pids():
     lines = subprocess.check_output(['ps', '-axo', 'pid=,comm='], text=True).splitlines()

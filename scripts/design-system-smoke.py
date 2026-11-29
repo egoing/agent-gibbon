@@ -62,7 +62,7 @@ try:
     state = cli('open', '--title', 'Feedback 검증', '--color', '#fff5cf', '--markdown', '# 원본\n본문')
     created = True
     label = state['dev_label']
-    expected = str(ROOT / 'src-tauri/target/debug/jajan') + ' --serve'
+    expected = INSTANCE['binary'] + ' --serve'
     processes = subprocess.check_output(['ps', '-axo', 'pid=,command='], text=True).splitlines()
     matches = [int(line.strip().split(None, 1)[0]) for line in processes if line.strip().split(None, 1)[-1] == expected]
     assert len(matches) == 1, matches

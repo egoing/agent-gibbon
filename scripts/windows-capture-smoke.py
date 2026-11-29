@@ -22,7 +22,6 @@ from windows_uia import control_center
 from windows_capture_pattern import add_pattern, calibrate_palette, expected_color, verify_png
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'src-tauri/target/debug/jajan.exe'
 CLI = ROOT / 'scripts/jajan-dev.cmd'
 
 
@@ -94,12 +93,12 @@ def fixture(token):
         user.DispatchMessageW(C.byref(message))
 
 
-def processes():
+def processes(binary):
     result = subprocess.run(['powershell', '-NoProfile', '-Command',
-        "@(Get-CimInstance Win32_Process -Filter \"Name = 'jajan.exe'\" | "
+        "@(Get-CimInstance Win32_Process | "
         "Where-Object { $_.ExecutablePath -eq $env:JAJAN_CAPTURE_BINARY } | "
         'ForEach-Object { $_.ProcessId }) | ConvertTo-Json -Compress'],
-        env={**os.environ, 'JAJAN_CAPTURE_BINARY': str(BINARY)}, capture_output=True,
+        env={**os.environ, 'JAJAN_CAPTURE_BINARY': str(binary)}, capture_output=True,
         text=True, timeout=20, check=True)
     value = json.loads(result.stdout) if result.stdout.strip() else []
     return set(value if isinstance(value, list) else [value])
@@ -120,8 +119,9 @@ def main():
         assert re.fullmatch('[0-9a-f]{32}', args.fixture)
         return fixture(args.fixture)
     user = native()
-    assert BINARY.is_file(), '먼저 개발 앱을 빌드하세요.'
-    assert not processes(), '해당 워크트리 개발 앱이 이미 실행 중입니다.'
+    binary = Path(json.loads(subprocess.check_output(['node', ROOT / 'scripts/dev.mjs', 'info']))['binary'])
+    assert binary.is_file(), '먼저 개발 앱을 빌드하세요.'
+    assert not processes(binary), '해당 워크트리 개발 앱이 이미 실행 중입니다.'
     watched = (0x10, 0x11, 0x12, 0x5b, 0x5c, 1, 2, 4)
     assert not any(user.GetAsyncKeyState(key) < 0 for key in watched), '사용자 입력 중: 중단'
     # Probe before starting our app. Never send a chord already owned by another
@@ -384,7 +384,7 @@ def main():
         try:
             bootstrap = cli('open', '--id', seed, '--markdown', '# Capture regression fixture')
         finally:
-            found = processes()
+            found = processes(binary)
             assert len(found) == 1, ('자기 개발 프로세스 식별 실패', found)
             owned_pid = found.pop()
         baseline = ids()
@@ -480,14 +480,14 @@ def main():
             user.SetForegroundWindow(original_foreground)
         if owned_pid is not None:
             try:
-                current = processes()
+                current = processes(binary)
                 assert not current or current == {owned_pid}, '정확한 바이너리/PID 재확인 실패'
                 # Do not send another CLI request to a deadlocked app. The
                 # filesystem baseline below also covers notes saved before
                 # WebView construction could add them to the live note list.
                 if owned_pid in current:
                     os.kill(owned_pid, 15)
-                wait_for(lambda: owned_pid not in processes(), '자체 개발 앱 종료 실패', timeout=10)
+                wait_for(lambda: owned_pid not in processes(binary), '자체 개발 앱 종료 실패', timeout=10)
             except Exception as error:
                 cleanup_errors.append(error)
         if child is not None:
@@ -498,7 +498,7 @@ def main():
             except Exception as error:
                 cleanup_errors.append(error)
         try:
-            assert not processes(), '앱이 살아 있으므로 저장 파일을 삭제하지 않습니다.'
+            assert not processes(binary), '앱이 살아 있으므로 저장 파일을 삭제하지 않습니다.'
             if document_root is not None and original_directories is not None:
                 finished_ns = time.time_ns()
                 for path in document_root.iterdir():
