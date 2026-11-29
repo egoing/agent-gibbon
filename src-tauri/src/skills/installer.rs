@@ -9,10 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn exists(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok()
-}
-fn entry_exists(path: &Path) -> Result<bool> {
+pub(super) fn entry_exists(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -110,7 +107,14 @@ fn validate(j: &Journal) -> Result<()> {
 fn rollback(path: &Path, journal: &mut Journal) -> Result<()> {
     for op in journal.operations.iter().rev() {
         if entry_exists(&op.backup)? {
-            remove(&op.dest)?;
+            if entry_exists(&op.dest)? {
+                let conflict = "복원 위치에 다른 파일이 있어 스킬 백업을 보존했습니다";
+                let stage = op.stage.as_ref().ok_or(conflict)?;
+                if entry_exists(stage)? || !super::owned(&op.dest) {
+                    return Err(conflict.into());
+                }
+                fs::rename(&op.dest, stage).map_err(|_| "새 스킬을 회수하지 못했습니다")?;
+            }
             fs::rename(&op.backup, &op.dest)
                 .map_err(|_| "스킬 이전 설치본을 복원하지 못했습니다")?;
         } else if let Some(stage) = &op.stage {
@@ -326,10 +330,35 @@ mod tests {
                 fs::read_to_string(dest.join("SKILL.md")).unwrap(),
                 if committed { "new" } else { "old" }
             );
-            assert!(!exists(&root.join("transaction.json")));
-            assert!(!exists(&op.backup));
+            assert!(!entry_exists(&root.join("transaction.json")).unwrap());
+            assert!(!entry_exists(&op.backup).unwrap());
         }
     }
+    #[test]
+    fn rollback_preserves_an_unrelated_file_at_the_restore_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("skills/jajan");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(dest.join("SKILL.md"), "original").unwrap();
+        let op = prepare(&dest, Some("replacement")).unwrap();
+        fs::rename(&dest, &op.backup).unwrap();
+        fs::write(&dest, "created after interruption").unwrap();
+        let backup = op.backup.clone();
+        let mut journal = Journal {
+            before: Config::default(),
+            after: Config::default(),
+            rollback_complete: false,
+            repair_pending: Some(true),
+            operations: vec![op],
+        };
+        let journal_path = dir.path().join("transaction.json");
+        write_json(&journal_path, &journal).unwrap();
+        assert!(rollback(&journal_path, &mut journal).is_err());
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "created after interruption");
+        assert_eq!(fs::read_to_string(backup.join("SKILL.md")).unwrap(), "original");
+        assert!(entry_exists(&journal_path).unwrap());
+    }
+
     #[test]
     fn interrupted_first_install_is_removed_when_choice_was_not_committed() {
         let dir = tempfile::tempdir().unwrap();
@@ -355,6 +384,6 @@ mod tests {
         write_json(&dir.path().join("transaction.json"), &journal).unwrap();
         fs::rename(journal.operations[0].stage.as_ref().unwrap(), &dest).unwrap();
         recover(dir.path(), &before).unwrap();
-        assert!(!exists(&dest));
+        assert!(!entry_exists(&dest).unwrap());
     }
 }

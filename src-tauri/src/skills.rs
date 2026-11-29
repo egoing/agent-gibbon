@@ -180,7 +180,7 @@ impl Service {
                 // so Off can still disable exactly those app-managed copies.
                 for p in old.placements {
                     if !placements.contains(&p) {
-                        if installer::exists(&p) && !owned(&p) {
+                        if installer::entry_exists(&p)? && !owned(&p) {
                             return Err("이전 스킬 설치본의 소유권을 확인하지 못했습니다".into());
                         }
                         placements.push(p);
@@ -199,7 +199,7 @@ impl Service {
                 );
             } else {
                 for p in &old.placements {
-                    if installer::exists(p) {
+                    if installer::entry_exists(p)? {
                         if !owned(p) {
                             return Err(
                                 "스킬 설치본의 소유권을 확인할 수 없어 해제하지 못했습니다".into(),
@@ -224,7 +224,7 @@ impl Service {
             let mut placements = self.destinations(skill.id)?;
             for p in &entry.placements {
                 if !placements.contains(p) {
-                    if installer::exists(p) && !owned(p) {
+                    if installer::entry_exists(p)? && !owned(p) {
                         return Err("이전 스킬 설치본의 소유권을 확인하지 못했습니다".into());
                     }
                     placements.push(p.clone());
@@ -237,7 +237,7 @@ impl Service {
             for p in &placements {
                 if upgrade
                     || !entry.placements.contains(p)
-                    || !installer::exists(&p.join("SKILL.md"))
+                    || !installer::entry_exists(&p.join("SKILL.md"))?
                 {
                     changes.push((p.clone(), Some(skill.markdown)));
                 }
