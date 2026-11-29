@@ -370,8 +370,14 @@ if (isMac && typeof ResizeObserver !== 'undefined') {
   syncCloseRect();
 }
 $('close').addEventListener('click', () => flushAnd('close_note'));
-function bodyEditorHasFocus() {
-  return !latestNote?.capture && document.activeElement?.id === 'memo-editor';
+function handleMemoCopy(event) {
+  if (!latestNote) return;
+  const editingText = !latestNote.capture && document.activeElement?.closest('#memo-editor');
+  if (editingText || document.activeElement?.closest('.selection-link-form') ||
+      event.target?.closest?.('.selection-link-form')) return;
+  event.preventDefault();
+  if (event.type === 'copy') event.stopPropagation();
+  copyNote();
 }
 document.addEventListener('keydown', (event) => {
   if (event.isComposing || event.keyCode === 229 || composition || editor?.status().composing) return;
@@ -380,9 +386,8 @@ document.addEventListener('keydown', (event) => {
     flushAnd('hide_note');
   }
   const copyModifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  if (latestNote && !bodyEditorHasFocus() && copyModifier && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'c') {
-    event.preventDefault();
-    copyNote();
+  if (copyModifier && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'c') {
+    handleMemoCopy(event);
   }
   saves.handleSaveShortcut(event, saveShortcut);
 });
@@ -406,10 +411,7 @@ function currentPlainText() {
 }
 // WKWebView can receive the native Edit > Copy command without a keydown.
 document.addEventListener('copy', event => {
-  if (!latestNote || !event.isTrusted || bodyEditorHasFocus() || event.target.closest?.('.selection-link-form')) return;
-  event.preventDefault();
-  event.stopPropagation();
-  copyNote();
+  if (event.isTrusted) handleMemoCopy(event);
 }, true);
 async function copyNote() {
   if (!latestNote) return;

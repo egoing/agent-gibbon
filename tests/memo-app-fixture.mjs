@@ -9,6 +9,7 @@ export async function setup(initial = {}, state = {}, platform = 'MacIntel') {
   const elements = new Map(), calls = [], timers = [], events = {}, nativeEvents = {}, classes = new Set(), styles = {};
   const element = id => {
     if (!elements.has(id)) elements.set(id, { hidden: false, disabled: false, listeners: {}, attributes: {}, style: {},
+      closest(selector) { return selector === '#' + id ? this : null; },
       addEventListener(type, handler) { this.listeners[type] = handler; },
       setAttribute(k,v) { this.attributes[k]=v; }, removeAttribute(k) { delete this.attributes[k]; },
       getBoundingClientRect: () => ({ width: 298, height: id === 'controls' ? 22 : 120 }),
@@ -37,7 +38,8 @@ export async function setup(initial = {}, state = {}, platform = 'MacIntel') {
     navigator:{platform}, memoThemeFor,readMemoAppearance,feedbackView,durations,
     createMemoEditor:async (_root,fn)=>{onChange=fn;return adapter;}, createFeedback:()=>()=>{},
     clearTimeout(fn) {const i=timers.indexOf(fn);if(i>=0)timers.splice(i,1);},setTimeout(fn){timers.push(fn);return fn;},
-    document:{getElementById:element,querySelectorAll:()=>[],addEventListener(type,fn){events[type]=fn;},
+    document:{get activeElement() { return state.focusedElement && element(state.focusedElement); },
+      getElementById:element,querySelectorAll:()=>[],addEventListener(type,fn){events[type]=fn;},
       body:{appendChild(){},classList:{toggle(k,v){v?classes.add(k):classes.delete(k);}}},
       createElement:()=>({style:{},setAttribute(){},remove(){},get innerText(){return this.innerHTML.replace(/<[^>]+>/g,'').trim();}}),
       documentElement:{style:{setProperty(k,v){styles[k]=v;}},addEventListener(){}},
@@ -73,7 +75,7 @@ export async function setup(initial = {}, state = {}, platform = 'MacIntel') {
     failCopy(value){copyError=value;},failExport(value){exportError=value;},failAcknowledgement(value){acknowledgementError=value;},
     flushAutosave:async()=>{const fn=timers.find(fn=>fn.name==='autosaveTick');if(fn){timers.splice(timers.indexOf(fn),1);await fn();await settle();}},
     refresh,settle, note:()=>note, draft:()=>draft,locked:()=>locked,
-    input(value){draft=value;dirty=value!==base.markdown;element('editor').innerText=value;onChange(status());},
+    input(value){draft=value;dirty=value!==base.markdown;element('memo-editor').innerText=value;onChange(status());},
     composition(value){composing=value;onChange(status());},
     protect(value){protectedSource=value;onChange(status());},
     update(patch){note={...note,...patch};}, failSave(value){error=value;}, delaySave(value){saveDelay=value;},
