@@ -1142,8 +1142,27 @@ fn reopen_from_icon(app: &tauri::AppHandle) -> Result<(), String> {
     manager::open(app)
 }
 
+const CLI_USAGE: &str = concat!(
+    "jajan open [--id ID] [--color #RRGGBB] [--title TEXT] [--status TEXT] [--file PATH|- | --markdown TEXT]; ",
+    "jajan update [--id ID] [--color #RRGGBB] [--title TEXT] [--status TEXT] ",
+    "[(--file PATH|- | --markdown TEXT) [--change-mode (diff | replace [--highlight none|newly-completed])]]; ",
+    "jajan close|inspect [--id ID]; jajan list; jajan web [--id web-ID] [--url URL]; ",
+    "jajan diagnostics|diagnostics-probe; jajan workspace <command>"
+);
+
 fn parse(args: &[String]) -> Result<Request, String> {
-    let action = match args.first().map(String::as_str) { Some("workspace") => Action::Workspace(workspace::parse(&args[1..])?), Some("diagnostics") => Action::Diagnostics, Some("diagnostics-probe") => Action::Probe, Some("web") => Action::Web, Some("open") => Action::Open, Some("update") => Action::Update, Some("close") => Action::Close, Some("inspect") => Action::Inspect, Some("list") => Action::List, _ => return Err("사용법: jajan web [--id web-ID] [--url URL]; jajan diagnostics|diagnostics-probe; open|update [--id ID] [--color #RRGGBB] [--title 제목] [--status 상태] [--file 경로|- 또는 --markdown 본문] / close|inspect [--id ID] / list".into()) };
+    let action = match args.first().map(String::as_str) {
+        Some("workspace") => Action::Workspace(workspace::parse(&args[1..])?),
+        Some("diagnostics") => Action::Diagnostics,
+        Some("diagnostics-probe") => Action::Probe,
+        Some("web") => Action::Web,
+        Some("open") => Action::Open,
+        Some("update") => Action::Update,
+        Some("close") => Action::Close,
+        Some("inspect") => Action::Inspect,
+        Some("list") => Action::List,
+        _ => return Err(format!("사용법: {CLI_USAGE}")),
+    };
     let mut request = Request {
         url: None,
         action,
@@ -1402,7 +1421,7 @@ fn main() {
         )
     } else if args == ["--help"] || args == ["-h"] {
         Ok(
-            json!({"ok":true,"workspace":workspace::USAGE,"usage":"jajan web [--id web-ID] [--url URL]; jajan diagnostics|diagnostics-probe; open|update [--id ID] [--color #RRGGBB] [--title TEXT] [--status TEXT] [--change-mode diff|replace] [--highlight none|newly-completed] [--file PATH|- | --markdown TEXT]; jajan close|inspect [--id ID]; jajan list","note":"open/web은 앱을 시작하거나 창을 생성·복원합니다. web의 ID 생략은 새 웹 창, open의 ID 생략은 main이며 close는 숨기기입니다. 색상은 #RRGGBB입니다."}),
+            json!({"ok":true,"workspace":workspace::USAGE,"usage":CLI_USAGE,"note":"open/web은 앱을 시작하거나 창을 생성·복원합니다. web의 ID 생략은 새 웹 창, open의 ID 생략은 main이며 close는 숨기기입니다. 색상은 #RRGGBB입니다."}),
         )
     } else {
         cli(&args)
