@@ -33,26 +33,33 @@ let readRevision = null;
 let wasReading = false;
 let editing = false;
 let composition = false;
-let sourceProtected = false;
+let sourceMode = false;
 let editor;
 let editorHeightRequested = false;
 let initialInputHandled = false;
 let firstFrameReady = false;
 let editorReady;
 function ensureEditor() { return editorReady ||= createMemoEditor($('editor'), editorChanged).then(value => { editor = value; return value; }); }
-let saving = false;
-let savePromise;
-let autosaveTimer;
-let autosaveBlocked = false;
+const saves = createEditorSaveSession({
+  getEditor: () => editor,
+  run: work => window.jajanLocalFlow ? window.jajanLocalFlow('note.save', work) : work({invoke, stage() {}}),
+  blocked: (automatic = true) => exporting || (automatic && restoredConflict()),
+  onSaved: onNoteSaved,
+  onError: failure,
+  onState() {
+    $('save').disabled = !editing || saves.saving || composition;
+    publishFeedback();
+  },
+});
 let discardedDraft = null;
 let discardGeneration = 0;
-const externalDraftMessage = '메모가 외부에서 갱신되었습니다. 초안을 복사한 뒤 취소하면 최신 내용을 확인할 수 있습니다.';
+const externalDraftMessage = createEditorSaveSession.conflictMessage;
 function restoredConflict() {
   const origin = editor?.status().draftRevision;
   return editing && origin != null && origin !== latestNote?.revision;
 }
-window.jajanUpdateActivity = () => ({ editing: editing || composition, saving, exporting });
-window.jajanUpdateBusy = () => editing || composition || saving || exporting;
+window.jajanUpdateActivity = () => ({ editing: editing || composition, saving: saves.saving, exporting });
+window.jajanUpdateBusy = () => editing || composition || saves.saving || exporting;
 let exporting = false;
 let needsFit = true;
 let fitting = false;
@@ -117,12 +124,12 @@ function editorChanged(state) {
   const wasDirty = editing;
   editing = state.dirty;
   composition = state.composing;
-  sourceProtected = state.protected;
+  sourceMode = state.sourceMode;
   document.body.classList.toggle('dirty', editing);
-  $('save').disabled = !editing || saving || composition || sourceProtected;
+  $('save').disabled = !editing || saves.saving || composition;
   if (!editing && wasDirty) {
     displayedHtml = undefined;
-    if (state.draftRevision != null) { autosaveBlocked = false; clearNotice(); }
+    if (state.draftRevision != null) { saves.resume(); clearNotice(); }
   }
   if (editing && !wasDirty) {
     discardedDraft = null;
@@ -135,18 +142,13 @@ function editorChanged(state) {
   }
   if (restoredConflict()) notify(externalDraftMessage, 'error', true);
   contentAction();
-  scheduleAutosave();
+  saves.schedule();
   publishFeedback();
 }
-function scheduleAutosave() {
-  clearTimeout(autosaveTimer);
-  if (!editing || composition || saving || sourceProtected || autosaveBlocked || restoredConflict()) return;
-  autosaveTimer = setTimeout(function autosaveTick() { return save(true); }, 600);
-}
 function endEditing() {
-  if (!editing || !editor || latestNote?.capture || saving || exporting || sourceProtected || composition || editor.status().composing) return;
-  clearTimeout(autosaveTimer);
-  autosaveBlocked = false;
+  if (!editing || !editor || latestNote?.capture || saves.saving || exporting || composition || editor.status().composing) return;
+  saves.cancelTimer();
+  saves.resume();
   discardedDraft = editor.discard(latestNote);
   discardGeneration++;
   editing = false;
@@ -159,10 +161,10 @@ function endEditing() {
 
 function restoreDiscarded(generation) {
   if (!discardedDraft || generation !== discardGeneration || !memoVisible || folded || stashActive || latestNote?.capture ||
-      editing || saving || exporting || composition || editor.status().composing) return;
+      editing || saves.saving || exporting || composition || editor.status().composing) return;
   // A snapshot received during composition may not have reached the editor yet.
   const state = editor.sync(latestNote);
-  if (state.protected || state.dirty || state.conflict) return;
+  if (state.dirty || state.conflict) return;
   if (editor.restore(discardedDraft)) {
     discardedDraft = null;
     if (!editing) clearNotice();
@@ -173,57 +175,23 @@ function restoreDiscarded(generation) {
   }
 }
 
-function save(automatic = false) {
-  clearTimeout(autosaveTimer);
-  if (saving) return savePromise;
-  if (!editing) return Promise.resolve(true);
-  if (exporting || composition || sourceProtected || editor?.status().composing || automatic && (autosaveBlocked || restoredConflict())) return Promise.resolve(false);
-  savePromise = performSave();
-  return savePromise;
-}
-async function performSave() {
-  saving = true;
-  editor.pending(true);
-  publishFeedback();
-  $('save').disabled = true;
-  try {
-    const snapshot = editor.capture();
-    await (window.jajanLocalFlow || ((_op, work) => work({invoke, stage:()=>{}})))('note.save', async flow => {
-      const savedNote = await flow.invoke('save_note', { markdown: snapshot.markdown, expectedRevision: snapshot.revision });
-      if (!latestNote || savedNote.revision >= latestNote.revision) latestNote = savedNote;
-      editor.saved(savedNote, snapshot);
-      autosaveBlocked = false;
-      clearNotice();
-      editing = editor.status().dirty;
-      document.body.classList.toggle('dirty', editing);
-      highlightRevision = null;
-      acknowledgedRevision = savedNote.revision;
-      flow.stage('response');
-      displayedHtml = undefined;
-      revision = Math.max(revision, savedNote.revision);
-      needsFit = true;
-      if (!editing) notify('저장됨');
-      await fitContent(flow).catch(failure);
-      flow.frame?.();
-    });
-    return true;
-  } catch (error) {
-    autosaveBlocked = true;
-    failure(error);
-    return false;
-  } finally {
-    editor.pending(false);
-    saving = false;
-    $('save').disabled = !editing || composition || sourceProtected;
-    scheduleAutosave();
-    publishFeedback();
-  }
+async function onNoteSaved(savedNote, flow) {
+  if (!latestNote || savedNote.revision >= latestNote.revision) latestNote = savedNote;
+  clearNotice();
+  editing = editor.status().dirty;
+  document.body.classList.toggle('dirty', editing);
+  highlightRevision = null;
+  acknowledgedRevision = savedNote.revision;
+  flow.stage('response');
+  displayedHtml = undefined;
+  revision = Math.max(revision, savedNote.revision);
+  needsFit = true;
+  if (!editing) notify('저장됨');
+  await fitContent(flow).catch(failure);
+  flow.frame?.();
 }
 async function flushAnd(action) {
-  // Hiding keeps the editor alive, but close can destroy it: flush before both.
-  if (composition || editor?.status().composing) return;
-  if (saving && !await savePromise) return;
-  if (editing && (!await save() || editing)) return;
+  if (composition || !await saves.flush()) return;
   return invoke(action).catch(failure);
 }
 let notice = null;
@@ -244,7 +212,7 @@ function notify(text, kind = 'result', persistent = false) {
 function failure(error) { notify(String(error), 'error', editing); }
 async function publishFeedback() {
   if (publishing) { publishAgain = true; return; }
-  const view = feedbackView({ editing, saving, exporting, composition, sourceProtected, autosaveBlocked: autosaveBlocked || restoredConflict(), recovery: discardedDraft ? discardGeneration : null, unified: !latestNote?.capture, acknowledging, highlightRevision, notice, color: latestNote?.color });
+  const view = feedbackView({ editing, saving: saves.saving, exporting, composition, autosaveBlocked: saves.paused || restoredConflict(), recovery: discardedDraft ? discardGeneration : null, unified: !latestNote?.capture, acknowledging, highlightRevision, notice, color: latestNote?.color });
   renderFeedback(view, folded || !memoVisible || stashActive);
   if (!memoVisible) return;
   const signature = JSON.stringify({ folded, stashActive, view });
@@ -255,7 +223,7 @@ async function publishFeedback() {
   finally { publishing = false; if (publishAgain) { publishAgain = false; publishFeedback(); } }
 }
 async function exportNote() {
-  if (!latestNote || editing || exporting || saving) return;
+  if (!latestNote || editing || exporting || saves.saving) return;
   contentAction();
   exporting = true;
   publishFeedback();
@@ -296,15 +264,18 @@ async function refresh(schedule = true) {
       if (!state.note.capture) {
         const editorState = editor.sync(state.note);
         composition = editorState.composing;
-        sourceProtected = editorState.protected;
-        $('save').disabled = !editing || saving || composition || sourceProtected;
-        if (editorState.conflict && editing && notice?.text !== externalDraftMessage) notify(externalDraftMessage, 'error', true);
-        else if (sourceProtected && !notice) notify('지원하지 않는 문법의 손실을 막기 위해 원문을 보호하고 있습니다. 원문 복사를 사용할 수 있습니다.', 'error', true);
+        sourceMode = editorState.sourceMode;
+        $('save').disabled = !editing || saves.saving || composition;
+        if (editorState.conflict && editing) {
+          saves.pause();
+          if (notice?.text !== externalDraftMessage) notify(externalDraftMessage, 'error', true);
+        }
+        else if (sourceMode && !editing && !notice) notify(createEditorSaveSession.sourceModeMessage, 'tip', true);
       }
       window.jajanMemoToolbar.setKind(state.note.capture ? 'image' : 'text');
       $('font-size').disabled = !!state.note.capture;
       $('copy').disabled = false;
-      const copyLabel = state.note.capture ? '이미지 복사' : sourceProtected ? '원문 전체 복사' : '본문 전체 복사';
+      const copyLabel = state.note.capture ? '이미지 복사' : sourceMode ? '원문 전체 복사' : '본문 전체 복사';
       window.jajanLanguage.bind($('copy'), 'title', state.note.capture ? window.jajanLanguage.msg('{label} · {shortcut}', {label: window.jajanLanguage.msg(copyLabel), shortcut: shortcut('C')}) : copyLabel);
       window.jajanLanguage.bind($('copy'), 'aria-label', copyLabel);
       document.body.classList.toggle('image-note', !!state.note.capture);
@@ -348,7 +319,7 @@ async function refresh(schedule = true) {
       $('pin').setAttribute('aria-pressed', String(state.always_on_top));
       await fitContent(flow);
       const reading = memoVisible && (state.focused || state.feedback_surface?.focused);
-      if (reading && !editing && !composition && !sourceProtected) readRevision = state.note.revision;
+      if (reading && !editing && !composition && !sourceMode) readRevision = state.note.revision;
       if (wasReading && !reading) {
         const observed = readRevision;
         readRevision = null;
@@ -413,15 +384,12 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     copyNote();
   }
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-    event.preventDefault();
-    if (!event.isComposing && !event.repeat && !event.altKey && !event.shiftKey && event.keyCode !== 229) saveShortcut();
-  }
+  saves.handleSaveShortcut(event, saveShortcut);
 });
-function saveShortcut() { return latestNote?.capture ? exportNote() : save(); }
+function saveShortcut() { return latestNote?.capture ? exportNote() : saves.save(); }
 window.jajanLanguage.bind($('save'), 'title', window.jajanLanguage.msg('{label} · {shortcut}', {label: window.jajanLanguage.msg('저장'), shortcut: shortcut('S')}));
 window.jajanLanguage.bind($('save'), 'aria-label', window.jajanLanguage.msg('{label} · {shortcut}', {label: window.jajanLanguage.msg('저장'), shortcut: shortcut('S')}));
-$('save').addEventListener('click', () => save());
+$('save').addEventListener('click', () => saves.save());
 // Render the current sanitized HTML offscreen: innerText retains the existing
 // rendered-text format without ever touching the visible diff or its baseline.
 function currentPlainText() {
@@ -438,7 +406,7 @@ function currentPlainText() {
 }
 // WKWebView can receive the native Edit > Copy command without a keydown.
 document.addEventListener('copy', event => {
-  if (!latestNote || !event.isTrusted || bodyEditorHasFocus()) return;
+  if (!latestNote || !event.isTrusted || bodyEditorHasFocus() || event.target.closest?.('.selection-link-form')) return;
   event.preventDefault();
   event.stopPropagation();
   copyNote();
@@ -450,7 +418,7 @@ async function copyNote() {
     if (latestNote.capture) {
       await invoke('copy_note_image');
     } else {
-      const text = sourceProtected ? latestNote.markdown : editing ? $('memo-editor').innerText : currentPlainText();
+      const text = sourceMode ? editor.markdown() : editing ? $('memo-editor').innerText : currentPlainText();
       await window.__TAURI__.clipboardManager.writeText(text);
     }
     notify('복사했습니다');
@@ -467,7 +435,7 @@ window.__TAURI__.event.listen('layout-measure', () => { needsFit = true; refresh
 refresh();
 
 async function acknowledge(observed) {
-  if (acknowledging || editing || composition || sourceProtected || latestNote?.revision !== observed) return;
+  if (acknowledging || editing || composition || latestNote?.revision !== observed) return;
   acknowledging = true;
   publishFeedback();
   try {
@@ -554,6 +522,6 @@ window.__TAURI__.event.listen('feedback-action', ({ payload }) => {
   if (action === 'restore_draft') return restoreDiscarded(payload.revision);
   if (action === 'save-shortcut') return saveShortcut();
   if (action === 'export') return exportNote();
-  if (action === 'save') return save();
-  else if (action === 'cancel' && editing && !saving && !exporting) return endEditing();
+  if (action === 'save') return saves.save();
+  else if (action === 'cancel' && editing && !saves.saving && !exporting) return endEditing();
 }).catch(failure);

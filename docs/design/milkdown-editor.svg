@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="840" viewBox="0 0 1040 840">
-<rect width="1040" height="840" fill="#f4f5f7"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="975" viewBox="0 0 1040 975">
+<rect width="1040" height="975" fill="#f4f5f7"/>
 <g font-family="-apple-system,Apple SD Gothic Neo,sans-serif" fill="#2c2f7e">
 <text x="24" y="30" font-size="20" font-weight="600">#174 · Milkdown 본문 통합 편집</text>
 <text x="24" y="53" font-size="12" fill="#626b79">동작·배치 설명 시안 · 실제 앱 캡처 아님 · 입력 유휴 후 자동저장 · 조합 중 대기</text>
 <text x="24" y="84" font-size="14">수정 없음 · 본문 선택과 입력</text>
 <text x="368" y="84" font-size="14">자동 저장 대기 / 저장 중</text>
-<text x="712" y="84" font-size="14">원문 보호 · 손실 가능한 문법</text>
+<text x="712" y="84" font-size="14">Markdown 원문 편집</text>
 </g>
 <defs>
 <g id="chrome" fill="none" stroke="#2c2f7e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
@@ -28,10 +28,10 @@
 <text x="4" y="110" text-decoration="underline">링크는 선택·편집, 탐색하지 않음</text>
 </g>
 <g transform="translate(4 127)">
-<rect width="220" height="28" rx="4" fill="#dfe2dd" stroke="#a0a3bc"/>
+<rect width="280" height="28" rx="4" fill="#dfe2dd" stroke="#a0a3bc"/>
 <rect x="3" y="3" width="23" height="22" rx="2" fill="#cdd0d3"/>
 <g fill="#2c2f7e" font-size="11" font-family="-apple-system,Apple SD Gothic Neo,sans-serif" text-anchor="middle">
-<text x="15" y="18" font-weight="700">B</text><text x="40" y="18" font-style="italic">I</text><text x="65" y="18" text-decoration="line-through">S</text><text x="92" y="18">코드</text><text x="125" y="18">큰제목</text><text x="170" y="18">작은제목</text><text x="205" y="18">P</text>
+<text x="15" y="18" font-weight="700">B</text><text x="40" y="18" font-style="italic">I</text><text x="65" y="18" text-decoration="line-through">S</text><text x="92" y="18">코드</text><text x="125" y="18">큰제목</text><text x="170" y="18">작은제목</text><text x="205" y="18">P</text><text x="225" y="18">링크 추가</text>
 </g></g>
 <rect x=".5" y=".5" width="311" height="231" rx="4" fill="none" stroke="#2c2f7e" stroke-opacity=".65" stroke-width="2"/>
 </g>
@@ -56,14 +56,14 @@
 <g transform="translate(712 100)">
 <rect width="304" height="232" rx="4" fill="#dfe2dd"/>
 <g fill="#2c2f7e" font-family="-apple-system,Apple SD Gothic Neo,sans-serif" font-size="12">
-<text x="5" y="17">본문 원문 보호</text>
+<text x="5" y="17">Markdown 원문 편집</text>
 <rect x="4" y="27" width="296" height="110" rx="3" fill="#cdd0d3"/>
 <text x="8" y="49" font-family="monospace">[본문][ref]</text>
 <text x="8" y="72" font-family="monospace">[ref]: https://example.test</text>
 <path d="M3 157h298" stroke="#2c2f7e" stroke-opacity=".25"/>
-<text x="4" y="176">문법 손실을 막기 위해 원문 보호 중</text>
-<text x="4" y="197">읽기·선택·원문 복사 가능</text>
-<text x="4" y="218">편집·저장 차단</text>
+<text x="4" y="176">원문을 직접 수정할 수 있습니다.</text>
+<text x="4" y="197">입력·선택·원문 복사 가능</text>
+<text x="4" y="218">변경한 Markdown 원문 자동 저장</text>
 </g>
 </g>
 <g font-family="-apple-system,Apple SD Gothic Neo,sans-serif" fill="#626b79" font-size="12">
@@ -119,4 +119,14 @@
 <text x="24" y="785">새 dirty 입력 시 이전 후보 폐기 · 다음 dirty 취소로 교체 · 명시 복구 성공 시 소비 · 재시작 시 소멸</text>
 <text x="24" y="809">revision 다르면 자동저장 차단 · 동일 본문은 no-op · Escape는 저장 후 숨김 유지 · 시안은 실제 앱 캡처 아님</text>
 </g>
-</svg>
+<text x="24" y="829" font-size="12" fill="#626b79">본문의 연속 문단 사이 1em · 평문 줄바꿈은 문단 안에서 유지 · 빈 문단 / → 제목 · 글머리 목록 · 코드 블록 · 표</text>
+<g font-family="-apple-system,Arial,sans-serif" font-size="12" fill="#2c2f7e">
+<rect x="24" y="846" width="280" height="64" rx="4" fill="#dfe2dd"/><path d="M34 860v18" stroke="currentColor"/><text x="208" y="875">/를 눌러보세요</text>
+<rect x="342" y="846" width="270" height="117" rx="4" fill="#dfe2dd"/><rect x="494" y="851" width="63" height="21" rx="3" fill="#cdd0d3"/><text x="503" y="866">표 편집</text><path d="M365 874h192v72H365z M365 910h192 M461 874v72 M374 921v14" fill="none" stroke="#626b79"/>
+<rect x="650" y="846" width="234" height="32" rx="4" fill="#dfe2dd" stroke="#a0a3bc"/>
+<rect x="695" y="850" width="72" height="24" rx="3" fill="#cdd0d3"/>
+<text x="660" y="867">제목</text><text x="701" y="867">글머리 목록</text><text x="775" y="867">코드 블록</text><text x="853" y="867">표</text>
+<circle cx="667" cy="905" r="2" fill="#2c2f7e"/><text x="674" y="909">html</text>
+<circle cx="667" cy="925" r="2" fill="#2c2f7e"/><text x="674" y="929">css</text>
+<text x="650" y="951">열 최소 120px 또는 8em · 넘치면 표 안에서 가로 스크롤</text>
+</g></svg>

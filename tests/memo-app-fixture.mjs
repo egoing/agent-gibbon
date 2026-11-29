@@ -64,6 +64,7 @@ export async function setup(initial = {}, state = {}, platform = 'MacIntel') {
     }},
   }));
   vm.runInContext(readFileSync(new URL('../ui/content-size.js',import.meta.url),'utf8'),context);
+  vm.runInContext(readFileSync(new URL('../ui/editor-save-session.js',import.meta.url),'utf8'),context);
   vm.runInContext(readFileSync(new URL('../ui/app.js',import.meta.url),'utf8').replace(/^import .*;$/gm,''),context);
   const settle=()=>new Promise(setImmediate);
   await settle();

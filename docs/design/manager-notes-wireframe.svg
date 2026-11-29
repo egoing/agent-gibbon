@@ -22,9 +22,13 @@
 <text x="321" y="187" font-size="13">화면에 띄우기</text><text x="433" y="187" font-size="13" style="fill:#777">저장</text>
 <text x="310" y="231" font-size="17">모아보기 테스트 </text><rect x="430" y="212" width="48" height="24" fill="#d6d6d6"/>
 <text x="430" y="231" font-size="17" font-weight="bold">중입니</text><text x="480" y="231" font-size="17">다.</text>
-<rect x="325" y="244" width="253" height="34" rx="8" fill="white" stroke="#ddd"/>
-<rect x="329" y="248" width="26" height="26" rx="5" fill="#333"/>
+<rect x="325" y="244" width="253" height="28" rx="4" fill="white" stroke="#ddd"/>
+<rect x="329" y="247" width="26" height="22" rx="3" fill="#333"/>
 <g font-size="12" text-anchor="middle"><text x="342" y="266" style="fill:white;font-weight:bold">B</text><text x="371" y="266" font-style="italic">I</text><text x="399" y="266" text-decoration="line-through">S</text><text x="431" y="266">코드</text><text x="468" y="266">큰제목</text><text x="515" y="266">작은제목</text><text x="558" y="266">P</text></g>
 <text x="28" y="613" font-size="15" font-weight="400">텍스트 메모의 본문을 바로 편집합니다. 다른 행으로 이동할 때 현재 메모를 먼저 저장합니다.</text>
 <text x="28" y="640" font-size="13" font-weight="400">왼쪽은 메모 유형, 오른쪽 열기구는 화면에 표시 중인 창입니다.</text>
+<g fill="#747474"><rect x="274" y="278" width="3" height="110" rx="1.5"/><rect x="965" y="222" width="3" height="128" rx="1.5"/></g>
+<rect x="310" y="301" width="330" height="38" rx="3" fill="#e0e0e0"/><text x="320" y="325" style="font-family:monospace" font-size="14">npm run dev:build</text>
+<g transform="translate(310,370)"><path d="M0 0H630M0 36H630M0 72H630M0 0V72M120 0V72M260 0V72M410 0V72M550 0V72" fill="none" stroke="#aaa"/><text x="8" y="24" font-size="14">빌드 항목</text><text x="128" y="24" font-size="14">결과</text><rect x="2" y="75" width="348" height="3" rx="1.5" fill="#747474"/></g>
+<g font-size="14"><text x="316" y="486">•  html</text><text x="316" y="507">•  css</text><text x="316" y="528">•  js</text></g>
 </svg>

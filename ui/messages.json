@@ -1,4 +1,84 @@
 {
+  "Markdown 원문 편집 모드입니다. 원문을 직접 수정할 수 있습니다.": {
+    "ko": "Markdown 원문 편집 모드입니다. 원문을 직접 수정할 수 있습니다.",
+    "en": "Markdown source mode. You can edit the source directly.",
+    "ja": "Markdown 原文編集モードです。原文を直接編集できます。"
+  },
+  "링크 주소를 확인해 주세요": {
+    "ko": "링크 주소를 확인해 주세요",
+    "en": "Check the link address",
+    "ja": "リンク先を確認してください"
+  },
+  "링크 추가": {
+    "ko": "링크 추가",
+    "en": "Add link",
+    "ja": "リンクを追加"
+  },
+  "링크 주소": {
+    "ko": "링크 주소",
+    "en": "Link address",
+    "ja": "リンク先"
+  },
+  "적용": {
+    "ko": "적용",
+    "en": "Apply",
+    "ja": "適用"
+  },
+  "/를 눌러보세요": {
+    "ko": "/를 눌러보세요",
+    "en": "Try /",
+    "ja": "/ を押してみてください"
+  },
+  "표 편집": {
+    "ko": "표 편집",
+    "en": "Edit table",
+    "ja": "表を編集"
+  },
+  "아래에 행 추가": {
+    "ko": "아래에 행 추가",
+    "en": "Add row below",
+    "ja": "下に行を追加"
+  },
+  "오른쪽에 열 추가": {
+    "ko": "오른쪽에 열 추가",
+    "en": "Add column to the right",
+    "ja": "右に列を追加"
+  },
+  "현재 행 삭제": {
+    "ko": "현재 행 삭제",
+    "en": "Delete current row",
+    "ja": "現在の行を削除"
+  },
+  "현재 열 삭제": {
+    "ko": "현재 열 삭제",
+    "en": "Delete current column",
+    "ja": "現在の列を削除"
+  },
+  "요소 추가": {
+    "ko": "요소 추가",
+    "en": "Insert block",
+    "ja": "要素を追加"
+  },
+  "제목": {
+    "ko": "제목",
+    "en": "Heading",
+    "ja": "見出し"
+  },
+  "글머리 목록": {
+    "ko": "글머리 목록",
+    "en": "Bullet list",
+    "ja": "箇条書き"
+  },
+  "코드 블록": {
+    "ko": "코드 블록",
+    "en": "Code block",
+    "ja": "コードブロック"
+  },
+  "표": {
+    "ko": "표",
+    "en": "Table",
+    "ja": "表"
+  },
   "아직 확인되지 않았습니다. 설정에서 실행 중인 앱이 허용되어 있는지 확인하세요.": {
     "ko": "아직 확인되지 않았습니다. 설정에서 실행 중인 앱이 허용되어 있는지 확인하세요.",
     "en": "Not confirmed yet. Check that the running app is allowed in Settings.",
@@ -3133,6 +3213,11 @@
     "ko": "붙여넣기",
     "en": "Paste",
     "ja": "ペースト"
+  },
+  "텍스트로 붙여넣기": {
+    "ko": "텍스트로 붙여넣기",
+    "en": "Paste as Plain Text",
+    "ja": "プレーンテキストとしてペースト"
   },
   "모두 선택": {
     "ko": "모두 선택",
