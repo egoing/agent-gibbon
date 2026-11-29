@@ -52,6 +52,36 @@ pub struct Captures {
 #[cfg(any(windows, test))]
 type RetiringOverlays = BTreeMap<String, std::sync::mpsc::Receiver<()>>;
 
+#[cfg(windows)]
+struct OverlayCleanupWatch(std::sync::mpsc::Sender<(String, std::sync::mpsc::Sender<()>)>);
+
+#[cfg(windows)]
+fn install_cleanup_watch(app: &tauri::AppHandle) -> Result<(), String> {
+    let (requests, incoming) = std::sync::mpsc::channel::<(String, std::sync::mpsc::Sender<()>)>();
+    let mut watching = Vec::new();
+    app.plugin(
+        tauri::plugin::Builder::<tauri::Wry>::new("capture-cleanup")
+            .on_event(move |app, event| {
+                if matches!(event, tauri::RunEvent::MainEventsCleared) {
+                    watching.extend(incoming.try_iter());
+                    watching.retain(|(label, done)| {
+                        if app.get_window(label).is_some() {
+                            return true;
+                        }
+                        // Wry drops its WebViews after dispatching Destroyed. Observe the
+                        // native registry after that dispatch, on the event loop itself.
+                        let _ = done.send(());
+                        false
+                    });
+                }
+            })
+            .build(),
+    )
+    .map_err(err)?;
+    app.manage(OverlayCleanupWatch(requests));
+    Ok(())
+}
+
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -84,6 +114,8 @@ fn trace(stage: &str) {
 }
 
 pub fn install(app: &tauri::AppHandle) -> Result<(), String> {
+    #[cfg(windows)]
+    install_cleanup_watch(app)?;
     app.manage(visibility::Visibility::default());
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
     app.plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -659,19 +691,19 @@ fn dismiss_overlays(app: &tauri::AppHandle, generation: u64) -> Result<(), Strin
         let _timing = crate::telemetry::Timing::new("capture.cleanup.request");
         crate::telemetry::checkpoint("capture.cleanup.request");
         for label in labels {
-            let Some(win) = app.get_webview_window(&label) else {
-                continue;
-            };
             #[cfg(windows)]
             {
                 let (tx, rx) = std::sync::mpsc::channel();
-                win.on_window_event(move |event| {
-                    if matches!(event, tauri::WindowEvent::Destroyed) {
-                        let _ = tx.send(());
-                    }
-                });
-                retiring.insert(label, rx);
+                // Creation for this generation has finished and its labels are never reused.
+                retiring.insert(label.clone(), rx);
+                app.state::<OverlayCleanupWatch>()
+                    .0
+                    .send((label.clone(), tx))
+                    .map_err(err)?;
             }
+            let Some(win) = app.get_webview_window(&label) else {
+                continue;
+            };
             let _ = win.hide();
             let _ = crate::stash::release(&win);
             crate::focus::restore(&win);
@@ -692,9 +724,11 @@ fn destroy_retiring_overlays(
     if retiring.is_empty() {
         return Ok(());
     }
+    // Wake the observer even if every window was already destroyed before retirement.
+    app.run_on_main_thread(|| {}).map_err(err)?;
     let mut failure = None;
     for label in retiring.keys() {
-        if let Some(window) = app.get_webview_window(label) {
+        if let Some(window) = app.get_window(label) {
             if let Err(error) = window.destroy() {
                 failure.get_or_insert_with(|| err(error));
             }
@@ -723,7 +757,7 @@ fn wait_for_cleanup(
     }
     Ok(())
 }
-fn cancel_selection(window: WebviewWindow) -> Result<(), String> {
+fn cancel_selection(window: &WebviewWindow) -> Result<bool, String> {
     if !window.label().starts_with("capture-") {
         return Err("캡처 창이 아닙니다".into());
     }
@@ -736,10 +770,11 @@ fn cancel_selection(window: WebviewWindow) -> Result<(), String> {
         .map_err(err)?
         .get(window.label())
         .map(|screen| screen.generation);
-    if let Some(generation) = selection {
-        end_selection(window.app_handle(), generation)?;
-    }
-    Ok(())
+    let Some(generation) = selection else {
+        return Ok(false);
+    };
+    end_selection(window.app_handle(), generation)?;
+    Ok(true)
 }
 
 fn end_selection(app: &tauri::AppHandle, generation: u64) -> Result<(), String> {
@@ -760,13 +795,16 @@ fn end_selection(app: &tauri::AppHandle, generation: u64) -> Result<(), String> 
 #[cfg(windows)]
 #[tauri::command]
 pub async fn cancel_capture(window: WebviewWindow) -> Result<(), String> {
-    lifecycle("capture.cancel", move || cancel_selection(window)).await
+    lifecycle("capture.cancel", move || {
+        cancel_selection(&window).map(|_| ())
+    })
+    .await
 }
 #[cfg(not(windows))]
 #[tauri::command]
 pub fn cancel_capture(window: WebviewWindow) -> Result<(), String> {
     let _root = crate::telemetry::Timing::new("capture.cancel");
-    cancel_selection(window)
+    cancel_selection(&window).map(|_| ())
 }
 #[tauri::command]
 pub fn capture_ready(window: WebviewWindow) -> Result<(), String> {
@@ -865,7 +903,9 @@ pub fn capture_ready(window: WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 fn failed_selection(window: WebviewWindow) -> Result<(), String> {
-    cancel_selection(window.clone())?;
+    if !cancel_selection(&window)? {
+        return Ok(());
+    }
     if let Some(tray) = window.app_handle().tray_by_id("jajan") {
         let _ = tray.set_tooltip(Some(crate::language::tr(
             "화면 이미지 로딩 실패. 캡처를 다시 실행하세요.",
@@ -946,7 +986,7 @@ fn finish_selection(
     if result.is_err() {
         // Failures before end_selection (for example a disconnected display)
         // still own a live selection. A stale overlay cannot cancel a newer one.
-        if let Err(error) = cancel_selection(window) {
+        if let Err(error) = cancel_selection(&window) {
             eprintln!("영역 선택 실패 후 복원 오류: {error}");
         }
     }
