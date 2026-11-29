@@ -782,19 +782,27 @@ pub async fn web_run(window: tauri::Webview, url: String) -> Result<Value, Strin
     let expected = r.session;
     let id = id.to_owned();
     let app = window.app_handle().clone();
-    // Native window construction/order/focus must run on the main thread.
-    // The asynchronous command avoids WebView2's synchronous IPC deadlock.
+    on_web_main_thread(app, move |handle| {
+        let r = record(handle, &id)?;
+        if !Arc::ptr_eq(&r.session, &expected) || r.session.closing() || r.url.is_some() {
+            return Err("웹 시작 화면이 종료되었습니다".into());
+        }
+        create(handle, None, Some(&id), Some(&url))
+    })
+    .await
+}
+
+// Serialize toolbar lifecycle changes with native close, manager actions and
+// the final exit checkpoint, after WebView2's synchronous IPC has returned.
+async fn on_web_main_thread<T: Send + 'static>(
+    app: tauri::AppHandle,
+    action: impl FnOnce(&tauri::AppHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let (tx, rx) = std::sync::mpsc::channel();
         let handle = app.clone();
         app.run_on_main_thread(move || {
-            let result = record(&handle, &id).and_then(|r| {
-                if !Arc::ptr_eq(&r.session, &expected) || r.session.closing() || r.url.is_some() {
-                    return Err("웹 시작 화면이 종료되었습니다".into());
-                }
-                create(&handle, None, Some(&id), Some(&url))
-            });
-            let _ = tx.send(result);
+            let _ = tx.send(action(&handle));
         })
         .map_err(err)?;
         rx.recv().map_err(err)?
@@ -920,7 +928,19 @@ pub async fn web_chrome(
             inspect(window.app_handle(), id)
         }
         "close" => {
-            end_session(id, &r)?;
+            let expected = r.session;
+            let id = id.to_owned();
+            on_web_main_thread(view.app_handle().clone(), move |handle| {
+                if expected.closing() {
+                    return Ok(());
+                }
+                let r = record(handle, &id)?;
+                if !Arc::ptr_eq(&r.session, &expected) {
+                    return Err("웹 세션이 변경되었습니다".into());
+                }
+                end_session(&id, &r)
+            })
+            .await?;
             Ok(json!({"ok":true}))
         }
         _ => Err("Unknown web toolbar action".into()),
