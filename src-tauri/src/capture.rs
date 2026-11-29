@@ -42,7 +42,16 @@ struct Screen {
     bounds: ImageNote,
 }
 #[derive(Default)]
-pub struct Captures(Mutex<BTreeMap<String, Screen>>);
+pub struct Captures {
+    screens: Mutex<BTreeMap<String, Screen>>,
+    // Lifecycle workers wait for destruction. UI callbacks may only poll completed entries.
+    #[cfg(windows)]
+    retiring: Mutex<RetiringOverlays>,
+}
+
+#[cfg(any(windows, test))]
+type RetiringOverlays = BTreeMap<String, std::sync::mpsc::Receiver<()>>;
+
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -215,17 +224,26 @@ fn launch(app: &tauri::AppHandle, mode: SelectionMode, generation: u64) {
     }
 }
 pub fn update_blocked(app: &tauri::AppHandle) -> bool {
-    LAUNCH_QUEUED.load(Ordering::Acquire)
-        || app
-            .state::<Captures>()
-            .0
-            .lock()
-            .map(|s| !s.is_empty())
-            .unwrap_or(true)
+    let state = app.state::<Captures>();
+    if LAUNCH_QUEUED.load(Ordering::Acquire)
+        || state.screens.lock().map(|s| !s.is_empty()).unwrap_or(true)
+    {
+        return true;
+    }
+    #[cfg(windows)]
+    return state
+        .retiring
+        .try_lock()
+        .map_or(true, |mut pending| {
+            pending.retain(|_, signal| signal.try_recv().is_err());
+            !pending.is_empty()
+        });
+    #[cfg(not(windows))]
+    false
 }
 pub fn active(app: &tauri::AppHandle) -> bool {
     app.state::<Captures>()
-        .0
+        .screens
         .lock()
         .map(|s| !s.is_empty())
         .unwrap_or(false)
@@ -485,12 +503,24 @@ fn begin(app: &tauri::AppHandle, mode: SelectionMode, generation: u64) -> Result
     if let Some(guide) = app.get_webview_window(PERMISSION_GUIDE_LABEL) {
         guide.close().map_err(err)?;
     }
-    if !app.state::<Captures>().0.lock().map_err(err)?.is_empty() {
+    if !app
+        .state::<Captures>()
+        .screens
+        .lock()
+        .map_err(err)?
+        .is_empty()
+    {
         return Ok(());
     }
     // Capture every display before creating any overlays, so dimming never enters the PNG.
     #[cfg(windows)]
-    visibility::set(app, generation, true)?;
+    {
+        let state = app.state::<Captures>();
+        let mut retiring = state.retiring.lock().map_err(err)?;
+        destroy_retiring_overlays(app, &mut retiring)?;
+        drop(retiring);
+        visibility::set(app, generation, true)?;
+    }
     let mut screens = BTreeMap::new();
     let monitors = {
         let _timing = crate::telemetry::Timing::new("capture.screen.enumerate");
@@ -554,7 +584,7 @@ fn begin(app: &tauri::AppHandle, mode: SelectionMode, generation: u64) -> Result
         );
     }
     trace("display bounds ready");
-    *app.state::<Captures>().0.lock().map_err(err)? = screens;
+    *app.state::<Captures>().screens.lock().map_err(err)? = screens;
     for (label, b, outlines) in displays {
         #[cfg(target_os = "macos")]
         let _passive = crate::app_activation::passive_creation();
@@ -609,18 +639,29 @@ fn set_position(win: &WebviewWindow, x: f64, y: f64) -> Result<(), String> {
     win.set_position(selection_position(x, y)).map_err(err)
 }
 fn dismiss_overlays(app: &tauri::AppHandle, generation: u64) -> Result<(), String> {
-    let prefix = format!("capture-{generation}-");
+    let state = app.state::<Captures>();
     #[cfg(windows)]
-    let mut pending = Vec::new();
+    let mut retiring = state.retiring.lock().map_err(err)?;
+    let labels: Vec<_> = {
+        let mut screens = state.screens.lock().map_err(err)?;
+        let labels = screens
+            .iter()
+            .filter(|(_, screen)| screen.generation == generation)
+            .map(|(label, _)| label.clone())
+            .collect();
+        screens.retain(|_, screen| screen.generation != generation);
+        labels
+    };
+    if labels.is_empty() {
+        return Ok(());
+    }
     {
         let _timing = crate::telemetry::Timing::new("capture.cleanup.request");
         crate::telemetry::checkpoint("capture.cleanup.request");
-        for win in crate::web::managed_windows(app)
-            .into_values()
-            .filter(|win| win.label().starts_with(&prefix))
-        {
-            // WebView2 creation pumps native messages. The blocking worker waits
-            // for each old overlay's Destroyed event before building the next window.
+        for label in labels {
+            let Some(win) = app.get_webview_window(&label) else {
+                continue;
+            };
             #[cfg(windows)]
             {
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -629,32 +670,56 @@ fn dismiss_overlays(app: &tauri::AppHandle, generation: u64) -> Result<(), Strin
                         let _ = tx.send(());
                     }
                 });
-                pending.push(rx);
+                retiring.insert(label, rx);
             }
             let _ = win.hide();
             let _ = crate::stash::release(&win);
             crate::focus::restore(&win);
+            #[cfg(not(windows))]
             let _ = win.destroy();
-        }
-        if let Ok(mut screens) = app.state::<Captures>().0.lock() {
-            screens.retain(|_, screen| screen.generation != generation);
         }
     }
     #[cfg(windows)]
-    wait_for_cleanup(pending, std::time::Duration::from_secs(5))?;
+    destroy_retiring_overlays(app, &mut retiring)?;
     Ok(())
 }
+
+#[cfg(windows)]
+fn destroy_retiring_overlays(
+    app: &tauri::AppHandle,
+    retiring: &mut RetiringOverlays,
+) -> Result<(), String> {
+    if retiring.is_empty() {
+        return Ok(());
+    }
+    let mut failure = None;
+    for label in retiring.keys() {
+        if let Some(window) = app.get_webview_window(label) {
+            if let Err(error) = window.destroy() {
+                failure.get_or_insert_with(|| err(error));
+            }
+        }
+    }
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    wait_for_cleanup(retiring, std::time::Duration::from_secs(5))
+}
+
 #[cfg(any(windows, test))]
 fn wait_for_cleanup(
-    pending: Vec<std::sync::mpsc::Receiver<()>>,
+    pending: &mut RetiringOverlays,
     timeout: std::time::Duration,
 ) -> Result<(), String> {
     let _timing = crate::telemetry::Timing::new("capture.cleanup.wait");
     crate::telemetry::checkpoint("capture.cleanup.wait");
     let deadline = std::time::Instant::now() + timeout;
-    for rx in pending {
-        rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+    while let Some(entry) = pending.first_entry() {
+        entry
+            .get()
+            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
             .map_err(|_| "영역 선택 창 종료를 확인하지 못했습니다. 다시 시도하세요".to_string())?;
+        entry.remove();
     }
     Ok(())
 }
@@ -666,7 +731,7 @@ fn cancel_selection(window: WebviewWindow) -> Result<(), String> {
     // selection. Every overlay label includes its generation.
     let selection = window
         .state::<Captures>()
-        .0
+        .screens
         .lock()
         .map_err(err)?
         .get(window.label())
@@ -709,7 +774,7 @@ pub fn capture_ready(window: WebviewWindow) -> Result<(), String> {
     let app = window.app_handle();
     let labels = {
         let state = app.state::<Captures>();
-        let mut screens = state.0.lock().map_err(err)?;
+        let mut screens = state.screens.lock().map_err(err)?;
         screens
             .get_mut(window.label())
             .ok_or("캡처가 종료되었습니다")?
@@ -724,7 +789,7 @@ pub fn capture_ready(window: WebviewWindow) -> Result<(), String> {
     {
         let state = app.state::<Captures>();
         let generation = state
-            .0
+            .screens
             .lock()
             .map_err(err)?
             .get(window.label())
@@ -774,7 +839,7 @@ pub fn capture_ready(window: WebviewWindow) -> Result<(), String> {
         // WebView viewport with the source pixels before accepting selection.
         let screens = app
             .state::<Captures>()
-            .0
+            .screens
             .lock()
             .map_err(err)?
             .iter()
@@ -901,7 +966,7 @@ fn create_from_selection(
     let scale = window.scale_factor().map_err(err)?;
     let (bounds, mode, generation, region) = {
         let state = app.state::<Captures>();
-        let screens = state.0.lock().map_err(err)?;
+        let screens = state.screens.lock().map_err(err)?;
         let s = screens.get(window.label()).ok_or("캡처가 종료되었습니다")?;
         let region = {
             let _timing = crate::telemetry::Timing::new("capture.selection.validate");
@@ -938,7 +1003,7 @@ fn create_from_selection(
             {
                 let monitor_id = app
                     .state::<Captures>()
-                    .0
+                    .screens
                     .lock()
                     .map_err(err)?
                     .get(window.label())
@@ -1238,7 +1303,11 @@ mod tests {
         let (second, second_done) = mpsc::sync_channel(0);
         let (created, result) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            let completed = wait_for_cleanup(vec![first_done, second_done], Duration::from_secs(2));
+            let mut pending = RetiringOverlays::from([
+                ("first".into(), first_done),
+                ("second".into(), second_done),
+            ]);
+            let completed = wait_for_cleanup(&mut pending, Duration::from_secs(2));
             created.send(completed).unwrap();
         });
         first.send(()).unwrap();
@@ -1254,11 +1323,16 @@ mod tests {
     fn transition_does_not_continue_after_missing_destroy_acknowledgment() {
         use std::{sync::mpsc, time::Duration};
         let (tx, rx) = mpsc::channel();
-        assert!(wait_for_cleanup(vec![rx], Duration::ZERO).is_err());
-        drop(tx);
+        let mut pending = RetiringOverlays::from([("old".into(), rx)]);
+        assert!(wait_for_cleanup(&mut pending, Duration::ZERO).is_err());
+        tx.send(()).unwrap();
+        wait_for_cleanup(&mut pending, Duration::ZERO).unwrap();
+        assert!(pending.is_empty());
         let (tx, rx) = mpsc::channel();
         drop(tx);
-        assert!(wait_for_cleanup(vec![rx], Duration::from_secs(2)).is_err());
+        pending.insert("disconnected".into(), rx);
+        assert!(wait_for_cleanup(&mut pending, Duration::from_secs(2)).is_err());
+        assert!(pending.contains_key("disconnected"));
     }
     #[test]
     fn selected_origin_keeps_desktop_coordinate_units() {
