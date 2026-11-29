@@ -12,6 +12,13 @@ use std::{
 pub fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
+fn entry_exists(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err("스킬 파일을 확인하지 못했습니다".into()),
+    }
+}
 fn remove(path: &Path) -> Result<()> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -58,6 +65,8 @@ pub struct Operation {
 struct Journal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repair_pending: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    rollback_complete: bool,
     before: Config,
     after: Config,
     operations: Vec<Operation>,
@@ -98,20 +107,27 @@ fn validate(j: &Journal) -> Result<()> {
     }
     Ok(())
 }
-fn rollback(ops: &[Operation]) -> Result<()> {
-    for op in ops.iter().rev() {
-        if exists(&op.backup) {
+fn rollback(path: &Path, journal: &mut Journal) -> Result<()> {
+    for op in journal.operations.iter().rev() {
+        if entry_exists(&op.backup)? {
             remove(&op.dest)?;
             fs::rename(&op.backup, &op.dest)
                 .map_err(|_| "스킬 이전 설치본을 복원하지 못했습니다")?;
-        } else if !op.had_dest && op.stage.as_ref().is_some_and(|s| !exists(s)) {
-            remove(&op.dest)?;
-        }
-        if let Some(stage) = &op.stage {
-            remove(stage)?;
+        } else if let Some(stage) = &op.stage {
+            if !op.had_dest && !entry_exists(stage)? && entry_exists(&op.dest)? {
+                // Older recoveries could already have removed the stage. Preserve
+                // an unrecognized replacement and leave the journal for retry.
+                if !super::owned(&op.dest) {
+                    return Err("스킬 설치본의 소유권을 확인할 수 없어 복구하지 못했습니다".into());
+                }
+                fs::rename(&op.dest, stage).map_err(|_| "새 스킬을 회수하지 못했습니다")?;
+            }
         }
     }
-    Ok(())
+    // Keep stages as evidence until retries can only clean private paths.
+    journal.rollback_complete = true;
+    write_json(path, journal)?;
+    cleanup(&journal.operations)
 }
 fn cleanup(ops: &[Operation]) -> Result<()> {
     for op in ops {
@@ -124,14 +140,19 @@ fn cleanup(ops: &[Operation]) -> Result<()> {
 }
 pub fn recover(root: &Path, current: &Config) -> Result<()> {
     let path = root.join("transaction.json");
-    if !exists(&path) {
+    if !entry_exists(&path)? {
         return Ok(());
     }
     let mut j: Journal =
         serde_json::from_slice(&fs::read(&path).map_err(|_| "스킬 복구 기록을 읽지 못했습니다")?)
             .map_err(|_| "스킬 복구 기록이 손상되었습니다")?;
     validate(&j)?;
-    if j.before == j.after && *current == j.before {
+    if j.rollback_complete {
+        if *current != j.before {
+            return Err("스킬 설정과 복구 기록이 일치하지 않습니다".into());
+        }
+        cleanup(&j.operations)?;
+    } else if j.before == j.after && *current == j.before {
         // Older journals have no explicit repair phase. A remaining stage
         // proves that the installer did not finish moving all replacements.
         let pending = match j.repair_pending {
@@ -139,9 +160,7 @@ pub fn recover(root: &Path, current: &Config) -> Result<()> {
             None => {
                 let mut staged = false;
                 for stage in j.operations.iter().filter_map(|op| op.stage.as_ref()) {
-                    staged |= stage
-                        .try_exists()
-                        .map_err(|_| "스킬 배포본을 확인하지 못했습니다")?;
+                    staged |= entry_exists(stage)?;
                 }
                 if staged {
                     // Rollback removes stages. Keep its decision across another interruption.
@@ -152,20 +171,21 @@ pub fn recover(root: &Path, current: &Config) -> Result<()> {
             }
         };
         if pending {
-            rollback(&j.operations)?;
+            rollback(&path, &mut j)?;
         } else {
             cleanup(&j.operations)?;
         }
     } else if *current == j.after {
         cleanup(&j.operations)?;
     } else if *current == j.before {
-        rollback(&j.operations)?;
+        rollback(&path, &mut j)?;
     } else {
         return Err("스킬 설정과 복구 기록이 일치하지 않습니다".into());
     }
     remove(&path)
 }
 fn prepare(dest: &Path, markdown: Option<&str>) -> Result<Operation> {
+    let had_dest = entry_exists(dest)?;
     let parent = dest.parent().ok_or("스킬 설치 경로 오류")?;
     fs::create_dir_all(parent).map_err(|_| "스킬 설치 폴더를 만들지 못했습니다")?;
     // Prepared and old copies live outside the agents' discovery roots, so an
@@ -202,7 +222,7 @@ fn prepare(dest: &Path, markdown: Option<&str>) -> Result<Operation> {
         dest: dest.into(),
         stage,
         backup: backup_path,
-        had_dest: exists(dest),
+        had_dest,
     })
 }
 pub fn transact(
@@ -222,6 +242,7 @@ pub fn transact(
         }
     }
     let mut journal = Journal {
+        rollback_complete: false,
         repair_pending: (before == after).then_some(true),
         before: before.clone(),
         after: after.clone(),
@@ -251,7 +272,7 @@ pub fn transact(
         }
     })();
     if let Err(e) = result {
-        rollback(&journal.operations)?;
+        rollback(&journal_path, &mut journal)?;
         remove(&journal_path)?;
         return Err(e);
     }
@@ -288,6 +309,7 @@ mod tests {
                 },
             );
             let journal = Journal {
+                rollback_complete: false,
                 repair_pending: None,
                 before: before.clone(),
                 after: after.clone(),
@@ -324,6 +346,7 @@ mod tests {
             },
         );
         let journal = Journal {
+            rollback_complete: false,
             repair_pending: None,
             before: before.clone(),
             after,
