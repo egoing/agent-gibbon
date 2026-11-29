@@ -139,6 +139,48 @@ struct SessionRegistry {
     // A native close can reenter application code. Reserve the ID until
     // destruction and the final save finish, even after releasing the slot.
     closing: BTreeSet<String>,
+    // Queued Welcome requests belong to the window that accepted them.
+    welcome_requests: BTreeMap<String, Arc<()>>,
+}
+
+impl Terminals {
+    fn request_registry(
+        &self,
+        id: &str,
+    ) -> Result<std::sync::MutexGuard<'_, SessionRegistry>, String> {
+        let registry = self.registry.lock().map_err(err)?;
+        if self.stopping.load(Ordering::Acquire) || registry.closing.contains(id) {
+            return Err("터미널이 종료 중입니다".into());
+        }
+        Ok(registry)
+    }
+
+    fn welcome_request(&self, window: &WebviewWindow) -> Result<Arc<()>, String> {
+        let id = window.label();
+        let mut registry = self.request_registry(id)?;
+        if registry.slots.contains_key(id) || window.app_handle().get_webview_window(id).is_none() {
+            return Err("터미널 시작 화면에서만 요청할 수 있습니다".into());
+        }
+        Ok(registry
+            .welcome_requests
+            .entry(id.into())
+            .or_default()
+            .clone())
+    }
+}
+
+impl SessionRegistry {
+    fn check_welcome(&self, id: &str, owner: &Arc<()>) -> Result<(), String> {
+        if self
+            .welcome_requests
+            .get(id)
+            .is_some_and(|current| Arc::ptr_eq(owner, current))
+        {
+            Ok(())
+        } else {
+            Err("터미널 세션이 변경되었습니다".into())
+        }
+    }
 }
 struct Start<'a> {
     _worker: Worker,
@@ -150,18 +192,24 @@ struct Start<'a> {
     token: u64,
 }
 impl<'a> Start<'a> {
+    #[cfg(test)]
     fn reserve(state: &'a Terminals, id: &str) -> Result<Self, String> {
-        let mut registry = state.registry.lock().map_err(err)?;
-        if state.stopping.load(Ordering::Acquire) {
-            return Err("앱이 종료 중입니다".into());
-        }
-        if registry.slots.contains_key(id) || registry.closing.contains(id) {
+        let registry = state.request_registry(id)?;
+        Self::reserve_locked(state, id, registry)
+    }
+    fn reserve_locked(
+        state: &'a Terminals,
+        id: &str,
+        mut registry: std::sync::MutexGuard<'_, SessionRegistry>,
+    ) -> Result<Self, String> {
+        if registry.slots.contains_key(id) {
             return Err("이미 시작 중이거나 시작된 세션입니다. 창을 숨겼다가 복원하세요".into());
         }
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let token = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (sender, events) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
+        registry.welcome_requests.remove(id);
         registry.slots.insert(
             id.into(),
             Slot::Starting {
@@ -526,6 +574,14 @@ pub async fn terminal_start(
             cli::failed(window.app_handle(), request, &id);
         }
     })?;
+    let owner = window
+        .state::<Terminals>()
+        .welcome_request(&window)
+        .inspect_err(|_| {
+            if let Some(request) = exec_request.as_deref() {
+                cli::failed(window.app_handle(), request, &id);
+            }
+        })?;
     let mut worker_call = {
         let _scope = crate::local_trace::webview_scope(&window, local_flow);
         crate::local_trace::Call::begin("terminal.worker", crate::local_trace::Stage::UiQueue)
@@ -540,7 +596,9 @@ pub async fn terminal_start(
             let _timing = crate::telemetry::Timing::new("terminal.start");
             let dimensions = size(cols, rows)?;
             let state = app.state::<Terminals>();
-            let mut reservation = Start::reserve(&state, &id)?;
+            let registry = state.request_registry(&id)?;
+            registry.check_welcome(&id, &owner)?;
+            let mut reservation = Start::reserve_locked(&state, &id, registry)?;
             if exec_request.is_none() && cli::pending(&app, &id)?.is_some() {
                 return Err("터미널 실행 요청이 대기 중입니다".into());
             }
@@ -649,9 +707,7 @@ fn session(window: &WebviewWindow) -> Result<(u64, Arc<Mutex<Session>>), String>
     let id = caller(window)?;
     window
         .state::<Terminals>()
-        .registry
-        .lock()
-        .map_err(err)?
+        .request_registry(&id)?
         .slots
         .get(&id)
         .and_then(running_generation)

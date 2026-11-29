@@ -284,21 +284,12 @@ pub fn terminal_welcome(window: WebviewWindow) -> Result<Value, String> {
 pub async fn terminal_folder(window: WebviewWindow, path: Option<String>) -> Result<Value, String> {
     let id = caller(&window)?;
     let app = window.app_handle().clone();
+    let owner = app.state::<Terminals>().welcome_request(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
-        if app
-            .state::<Terminals>()
-            .registry
-            .lock()
-            .map_err(err)?
-            .slots
-            .contains_key(&id)
-        {
-            return Err("실행 중에는 셸에서 폴더를 변경하세요".into());
-        }
         let mut selected = false;
         if let Some(path) = path {
             selected = true;
-            set_path(&app, &id, PathBuf::from(path), EditSource::Request)?;
+            set_path(&app, &id, PathBuf::from(path), &owner)?;
         } else if let Some(path) = app
             .dialog()
             .file()
@@ -307,7 +298,7 @@ pub async fn terminal_folder(window: WebviewWindow, path: Option<String>) -> Res
         {
             selected = true;
             let path = path.into_path().map_err(err)?;
-            set_path(&app, &id, path, EditSource::Request)?;
+            set_path(&app, &id, path, &owner)?;
         }
         let mut info = inspect(&app, &id)?;
         info["folder_selected"] = json!(selected);
@@ -316,23 +307,28 @@ pub async fn terminal_folder(window: WebviewWindow, path: Option<String>) -> Res
     .await
     .map_err(err)?
 }
-pub(super) fn set_path(
+fn set_path(
     app: &tauri::AppHandle,
     id: &str,
     path: PathBuf,
-    source: EditSource,
+    owner: &Arc<()>,
 ) -> Result<(), String> {
     if !path.is_absolute() || !path.is_dir() {
         return Err("사용 가능한 폴더가 아닙니다".into());
     }
     let state = app.state::<Terminals>();
-    if !state.records.edit(&root(app), id, source, |agent| {
-        if agent.kind != Kind::Terminal || agent.last_path.as_ref() == Some(&path) {
-            return false;
-        }
-        remember_path(agent, path, now());
-        true
-    })? {
+    let exists = state
+        .records
+        .edit_checked(&root(app), id, EditSource::Request, |agent| {
+            let registry = state.request_registry(id)?;
+            registry.check_welcome(id, owner)?;
+            if agent.kind != Kind::Terminal || agent.last_path.as_ref() == Some(&path) {
+                return Ok(false);
+            }
+            remember_path(agent, path, now());
+            Ok(true)
+        })?;
+    if !exists {
         return Err("터미널 창이 없습니다".into());
     }
     Ok(())
@@ -968,6 +964,7 @@ impl<'a> WindowChange<'a> {
         {
             return Ok(None);
         }
+        registry.welcome_requests.remove(id);
         Ok(Some(Self { state, id }))
     }
 }
