@@ -139,23 +139,6 @@ fn item(w: &WebviewWindow, area: Rect, scale: f64) -> placement::Item {
     }
 }
 
-// Explicit arrangement has a wider scope than ordinary note-open reflow.
-// Child WebViews and utility windows must never become separate targets.
-pub(crate) fn arrangement_id(label: &str) -> Option<&str> {
-    crate::memo_id_from_window(label).or_else(|| {
-        ["terminal-", "webview-"]
-            .iter()
-            .find_map(|prefix| label.strip_prefix(prefix).filter(|id| !id.is_empty()))
-            .map(|id| {
-                if label.starts_with("terminal-") {
-                    label
-                } else {
-                    id
-                }
-            })
-    })
-}
-
 fn arrangement_spec(
     mut spec: placement::Item,
     label: &str,
@@ -209,7 +192,7 @@ pub fn reflow(app: &tauri::AppHandle, opened: &WebviewWindow) -> Result<Destinat
         .into_values()
         .filter(|w| {
             !crate::stash::owns(w)
-                && (w.label() == "main" || w.label().starts_with("note-"))
+                && crate::memo_host::MemoHost::note_id(w.label()).is_some()
                 && (w.label() == opened.label() || w.is_visible().unwrap_or(false))
         })
         .collect();
@@ -554,7 +537,7 @@ fn arrangement_rects(
 pub(crate) fn visible_hosts(app: &tauri::AppHandle) -> Result<Vec<WebviewWindow>, String> {
     let mut windows = Vec::new();
     for w in crate::web::managed_windows(app).into_values() {
-        let Some(id) = arrangement_id(w.label()) else {
+        let Some(host) = crate::memo_host::MemoHost::from_label(w.label()) else {
             continue;
         };
         if crate::stash::owns(&w)
@@ -563,7 +546,7 @@ pub(crate) fn visible_hosts(app: &tauri::AppHandle) -> Result<Vec<WebviewWindow>
         {
             continue;
         }
-        let created = created_at(app, w.label(), id);
+        let created = created_at(app, w.label(), host.id());
         windows.push((created, w));
     }
     windows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.label().cmp(b.1.label())));
@@ -591,7 +574,7 @@ fn planned_frames(
     let mut fixed = vec![false; windows.len()];
     if arrangement == Arrangement::Grid {
         for (i, w) in windows.iter().enumerate() {
-            if crate::memo_id_from_window(w.label()).is_some()
+            if crate::memo_host::MemoHost::note_id(w.label()).is_some()
                 && crate::sizing::image_size(w).is_none()
             {
                 let frame = overview::current_frame(w)?;
@@ -767,7 +750,10 @@ mod tests {
             ("terminal-123", "terminal-123"),
             ("webview-web-123", "web-123"),
         ] {
-            assert_eq!(arrangement_id(label), Some(id));
+            assert_eq!(
+                crate::memo_host::MemoHost::from_label(label).map(|host| host.id()),
+                Some(id)
+            );
         }
         for label in [
             "note-",
@@ -780,7 +766,11 @@ mod tests {
             "manager",
             "stash-indicator",
         ] {
-            assert_eq!(arrangement_id(label), None, "{label}");
+            assert_eq!(
+                crate::memo_host::MemoHost::from_label(label).map(|host| host.id()),
+                None,
+                "{label}"
+            );
         }
     }
 

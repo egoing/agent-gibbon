@@ -10,7 +10,7 @@ pub struct Warp {
 pub type Warps = Mutex<BTreeMap<String, Warp>>;
 
 pub(crate) fn is_note_label(label: &str) -> bool {
-    label == "main" || label.starts_with("note-")
+    crate::memo_host::MemoHost::note_id(label).is_some()
 }
 
 // Require an observed outside-to-inside transition. Window movement alone must

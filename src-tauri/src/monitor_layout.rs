@@ -202,10 +202,7 @@ impl Runtime {
 pub struct State(Mutex<Runtime>);
 
 fn supported(label: &str) -> bool {
-    (label == "main"
-        || ["note-", "terminal-", "webview-"]
-            .iter()
-            .any(|p| label.starts_with(p)))
+    crate::memo_host::MemoHost::from_label(label).is_some()
         && label.len() <= 140
         && label
             .bytes()
@@ -606,16 +603,7 @@ fn apply(w: &WebviewWindow, r: Frame, screen: &Screen) -> Result<Frame, String> 
     // Temporarily permit a small work area without changing the normal minimum
     // contract. Fold's expanded size and native image constraint remain intact.
     let scale = screen.scale;
-    let (mw, mh) = if crate::sizing::image_size(w).is_some() {
-        (2., 2.)
-    } else if crate::sizing::folded(w) {
-        (144., 24.)
-    } else if w.label().starts_with("webview-") {
-        (240., 160.)
-    } else {
-        (144., 32.)
-    };
-    let min = tauri::LogicalSize::new(mw, mh).to_physical::<u32>(scale);
+    let min = crate::sizing::minimum(w)?.to_physical::<u32>(scale);
     w.set_min_size(None::<tauri::PhysicalSize<u32>>)
         .map_err(|e| e.to_string())?;
     let result = (|| {

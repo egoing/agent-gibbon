@@ -54,7 +54,7 @@ pub fn acknowledge_feedback(window: WebviewWindow, revision: u64) -> Result<bool
     // Keep the same notes -> feedback lock order as snapshot and save_note.
     let notes = window.state::<crate::AppNotes>();
     let mut notes = notes.lock().map_err(|e| e.to_string())?;
-    let id = window.label().strip_prefix("note-").unwrap_or("main");
+    let id = crate::memo_host::MemoHost::note_id(window.label()).ok_or("메모 창이 아닙니다")?;
     let note = notes.get_mut(id).ok_or("메모를 찾을 수 없습니다")?;
     let state = window.state::<Feedbacks>();
     let mut highlights = state.highlights.lock().map_err(|e| e.to_string())?;

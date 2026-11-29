@@ -1,4 +1,5 @@
 //! Local-restorable web windows. Trusted Welcome and remote pages use disjoint labels.
+use crate::sizing::WEB_MINIMUM;
 use crate::{
     capture::ImageNote,
     model::{Action, Request},
@@ -460,7 +461,7 @@ pub fn create_region(app: &tauri::AppHandle, bounds: ImageNote) -> Result<(), St
     crate::memo_color::create(&app.state::<crate::storage::Store>().0, &id)?;
     crate::first_frame::creating(
         app,
-        &format!("webview-{id}"),
+        &crate::memo_host::MemoHost::Web(&id).label(),
         crate::first_frame::Presentation::Web,
         || {
             create_presented(app, Some(bounds), Some(&id), None, false)?;
@@ -498,7 +499,7 @@ pub(crate) fn create_presented(
         crate::memo_color::create(&app.state::<crate::storage::Store>().0, &id)?;
     }
     let remote = parsed.is_some();
-    let label = format!("webview-{id}");
+    let label = crate::memo_host::MemoHost::Web(&id).label();
     let old = if contains(app, &id) {
         Some(record(app, &id)?)
     } else {
@@ -547,7 +548,7 @@ pub(crate) fn create_presented(
                 .accept_first_mouse(crate::memo_window_config(app).accept_first_mouse)
                 .title(host_title(&id))
                 .inner_size(600.0, 400.0)
-                .min_inner_size(240.0, 160.0)
+                .min_inner_size(WEB_MINIMUM.width, WEB_MINIMUM.height)
                 .always_on_top(true)
                 .decorations(false)
                 .resizable(true)
@@ -576,8 +577,8 @@ pub(crate) fn create_presented(
                 .map_err(err)?;
             window
                 .set_size(tauri::LogicalSize::new(
-                    b.width.max(240.0),
-                    b.height.max(160.0),
+                    b.width.max(WEB_MINIMUM.width),
+                    b.height.max(WEB_MINIMUM.height),
                 ))
                 .map_err(err)?;
             #[cfg(not(windows))]
@@ -938,7 +939,7 @@ mod tests {
     #[test]
     fn closing_one_host_waits_for_destroy_and_isolates_reused_ids() {
         let make_record = |id: &str| Record {
-            label: format!("webview-{id}"),
+            label: crate::memo_host::MemoHost::Web(id).label(),
             session: Arc::default(),
             host: (),
             url: None,

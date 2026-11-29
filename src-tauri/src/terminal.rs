@@ -1,4 +1,5 @@
 //! Local PTYs, scoped to the calling terminal window. Shell commands stay backend-owned; selected directories are validated.
+use crate::sizing::REGION_MINIMUM;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -343,7 +344,7 @@ pub(crate) fn open_presented(
                 .decorations(false)
                 .transparent(true)
                 .resizable(true)
-                .min_inner_size(2.0, 2.0)
+                .min_inner_size(REGION_MINIMUM.width, REGION_MINIMUM.height)
                 .inner_size(agent.bounds.width, agent.bounds.height)
                 .always_on_top(true)
                 .skip_taskbar(true)

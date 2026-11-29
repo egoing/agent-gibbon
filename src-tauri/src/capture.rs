@@ -2,7 +2,7 @@
 mod visibility;
 #[cfg(target_os = "macos")]
 mod window_order;
-use crate::sizing::TOOLBAR_ROW_HEIGHT;
+use crate::sizing::{REGION_MINIMUM, TOOLBAR_ROW_HEIGHT};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -1029,7 +1029,7 @@ pub fn place(win: &WebviewWindow, bounds: &ImageNote) -> Result<(), String> {
     crate::sizing::set_image_toolbar_below(win, below)?;
     let bounds = image_window_bounds(bounds, position_scale, below);
     crate::sizing::manual_resize(win.clone(), win.state::<crate::sizing::Sizes>())?;
-    win.set_min_size(Some(tauri::LogicalSize::new(2.0, 2.0)))
+    win.set_min_size(Some(REGION_MINIMUM))
         .map_err(err)?;
     crate::sizing::constrain_image(win, bounds.width, bounds.height)?;
     set_position(win, bounds.x, bounds.y)?;
@@ -1081,7 +1081,7 @@ pub(crate) fn create_text_note(
                 .map_err(err)?
                 .insert(id.clone(), note);
             crate::sizing::manual_resize(win.clone(), win.state::<crate::sizing::Sizes>())?;
-            win.set_min_size(Some(tauri::LogicalSize::new(2.0, 2.0)))
+            win.set_min_size(Some(REGION_MINIMUM))
                 .map_err(err)?;
             set_position(&win, bounds.x, bounds.y)?;
             #[cfg(windows)]

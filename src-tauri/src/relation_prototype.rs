@@ -1,4 +1,5 @@
 //! Local memo relationships and rendering. Historical module name retained.
+use crate::memo_host::MemoHost;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -59,7 +60,7 @@ fn registered_label(id: &str, note: bool, terminal: bool, web: bool) -> Option<S
     } else if terminal {
         Some(id.to_owned())
     } else if web {
-        Some(format!("webview-{id}"))
+        Some(MemoHost::Web(id).label())
     } else {
         None
     }
@@ -393,27 +394,6 @@ pub fn focus_changed() {
         let _ = tx.try_send(());
     }
 }
-#[derive(Debug, PartialEq)]
-enum MemoKind<'a> {
-    Note(&'a str),
-    Terminal(&'a str),
-    Web(&'a str),
-}
-fn memo_kind(label: &str) -> Option<MemoKind<'_>> {
-    if label == "main" {
-        return Some(MemoKind::Note("main"));
-    }
-    if let Some(id) = label.strip_prefix("note-").filter(|id| !id.is_empty()) {
-        return Some(MemoKind::Note(id));
-    }
-    if label.starts_with("terminal-") {
-        return Some(MemoKind::Terminal(label));
-    }
-    label
-        .strip_prefix("webview-")
-        .filter(|id| !id.is_empty())
-        .map(MemoKind::Web)
-}
 fn focus_allows_relations(app: &tauri::AppHandle) -> bool {
     crate::layout::overview::active(app) || memo_focused(app)
 }
@@ -428,13 +408,13 @@ fn memo_focused(app: &tauri::AppHandle) -> bool {
         return false;
     }
     crate::web::managed_windows(app).values().any(|w| {
-        let registered = match memo_kind(w.label()) {
-            Some(MemoKind::Note(id)) => app
+        let registered = match MemoHost::from_label(w.label()) {
+            Some(MemoHost::Note(id)) => app
                 .state::<crate::AppNotes>()
                 .lock()
                 .is_ok_and(|notes| notes.contains_key(id)),
-            Some(MemoKind::Terminal(id)) => crate::terminal::contains(app, id),
-            Some(MemoKind::Web(id)) => crate::web::contains(app, id),
+            Some(MemoHost::Terminal(id)) => crate::terminal::contains(app, id),
+            Some(MemoHost::Web(id)) => crate::web::contains(app, id),
             None => false,
         };
         registered
@@ -1029,16 +1009,19 @@ mod tests {
     }
     #[test]
     fn focus_candidates_are_memos_not_management_or_child_surfaces() {
-        assert_eq!(memo_kind("main"), Some(MemoKind::Note("main")));
+        assert_eq!(MemoHost::from_label("main"), Some(MemoHost::Note("main")));
         assert_eq!(
-            memo_kind("note-image-123"),
-            Some(MemoKind::Note("image-123"))
+            MemoHost::from_label("note-image-123"),
+            Some(MemoHost::Note("image-123"))
         );
         assert_eq!(
-            memo_kind("terminal-123"),
-            Some(MemoKind::Terminal("terminal-123"))
+            MemoHost::from_label("terminal-123"),
+            Some(MemoHost::Terminal("terminal-123"))
         );
-        assert_eq!(memo_kind("webview-web-123"), Some(MemoKind::Web("web-123")));
+        assert_eq!(
+            MemoHost::from_label("webview-web-123"),
+            Some(MemoHost::Web("web-123"))
+        );
         for label in [
             "manager",
             "stash-indicator",
@@ -1048,7 +1031,7 @@ mod tests {
             "note-",
             "webview-",
         ] {
-            assert_eq!(memo_kind(label), None, "{label}");
+            assert_eq!(MemoHost::from_label(label), None, "{label}");
         }
     }
     #[test]

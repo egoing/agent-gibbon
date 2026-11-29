@@ -119,7 +119,9 @@ pub fn target(
 // A hidden memo may already have faded while its WebView was measuring content.
 // Restart at full opacity before showing it, including direct/menu restores.
 pub fn reset_for_reveal(window: &tauri::WebviewWindow) -> Result<(), String> {
-    if !is_memo(window.label()) || window.is_visible().map_err(|e| e.to_string())? {
+    if crate::memo_host::MemoHost::from_label(window.label()).is_none()
+        || window.is_visible().map_err(|e| e.to_string())?
+    {
         return Ok(());
     }
     #[cfg(any(target_os = "macos", windows))]
@@ -485,7 +487,7 @@ pub fn wheel(app: &tauri::AppHandle, units: f64, chord: bool) {
 }
 pub fn refresh(app: &tauri::AppHandle) {
     for window in crate::web::managed_windows(app).into_values() {
-        if is_memo(window.label()) {
+        if crate::memo_host::MemoHost::from_label(window.label()).is_some() {
             // A wheel adjustment applies immediately, even during an old fade.
             // Ordinary pointer exit keeps the existing delayed fade instead.
             #[cfg(any(target_os = "macos", windows))]
@@ -495,13 +497,6 @@ pub fn refresh(app: &tauri::AppHandle) {
             }
         }
     }
-}
-fn is_memo(label: &str) -> bool {
-    label != crate::manager::LABEL
-        && label != crate::capture::PERMISSION_GUIDE_LABEL
-        && !matches!(label, "stash-indicator" | "direction-guide")
-        && !label.starts_with("capture-")
-        && !label.starts_with("feedback-")
 }
 // Native whole-window alpha includes controls and WebView backgrounds. Main
 // thread only. No focus, z-order, geometry or visibility mutations.
@@ -599,16 +594,19 @@ mod global_tests {
     }
     #[test]
     fn global_target_excludes_auxiliary_windows() {
-        for label in ["main", "note-demo", "agent-demo"] {
-            assert!(is_memo(label));
+        for label in ["main", "note-demo", "terminal-123", "webview-web-123"] {
+            assert!(crate::memo_host::MemoHost::from_label(label).is_some());
         }
         for label in [
             crate::manager::LABEL,
             "stash-indicator",
             "capture-test",
             "feedback-main",
+            "layout-undo",
+            "memo-overview",
+            "webpage-web-123",
         ] {
-            assert!(!is_memo(label));
+            assert!(crate::memo_host::MemoHost::from_label(label).is_none());
         }
     }
 }

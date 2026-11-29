@@ -407,7 +407,7 @@ pub fn cancel_chord(app: &tauri::AppHandle) {
     }
 }
 fn snapshot_candidate(label: &str) -> bool {
-    crate::layout::arrangement_id(label).is_some()
+    crate::memo_host::MemoHost::from_label(label).is_some()
 }
 
 // AppKit's application menu and Command-H use NSApplication.hide directly.
