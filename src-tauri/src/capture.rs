@@ -205,9 +205,8 @@ pub fn trigger(app: &tauri::AppHandle, mode: SelectionMode) {
 }
 fn launch(app: &tauri::AppHandle, mode: SelectionMode, generation: u64) {
     if let Err(error) = begin(app, mode, generation) {
-        let _ = cleanup_before_create(app);
-        if let Err(e) = visibility::set(app, generation, false) {
-            eprintln!("모아보기 재표시 실패: {e}");
+        if let Err(e) = end_selection(app, generation) {
+            eprintln!("영역 선택 준비 실패 후 복원 오류: {e}");
         }
         if let Some(tray) = app.tray_by_id("jajan") {
             let _ = tray.set_tooltip(Some(format!("화면 캡처 실패: {error}")));
@@ -609,45 +608,41 @@ fn selection_position(x: f64, y: f64) -> tauri::Position {
 fn set_position(win: &WebviewWindow, x: f64, y: f64) -> Result<(), String> {
     win.set_position(selection_position(x, y)).map_err(err)
 }
-fn cleanup(app: &tauri::AppHandle) {
-    let _timing = crate::telemetry::Timing::new("capture.cleanup.request");
-    crate::telemetry::checkpoint("capture.cleanup.request");
-    for win in crate::web::managed_windows(app)
-        .values()
-        .filter(|w| w.label().starts_with("capture-"))
-    {
-        // Remove the native surface before its WebView backing store is dismantled.
-        let _ = win.hide();
-        let _ = crate::stash::release(win);
-        crate::focus::restore(win);
-        let _ = win.destroy();
-    }
-    if let Ok(mut screens) = app.state::<Captures>().0.lock() {
-        screens.clear();
-    }
-}
-// destroy() only queues native destruction. WebView2 creation pumps window
-// messages. A stall recurred after the first async change, so also order old
-// overlay destruction before the next build. Destroyed listeners run before
-// WebviewWrapper::drop; the worker queues the next creation event, which Tao
-// handles after completing destruction. No UI callback waits on this barrier.
-#[cfg(windows)]
-fn cleanup_before_create(app: &tauri::AppHandle) -> Result<(), String> {
+fn dismiss_overlays(app: &tauri::AppHandle, generation: u64) -> Result<(), String> {
+    let prefix = format!("capture-{generation}-");
+    #[cfg(windows)]
     let mut pending = Vec::new();
-    for window in crate::web::managed_windows(app)
-        .into_values()
-        .filter(|w| w.label().starts_with("capture-"))
     {
-        let (tx, rx) = std::sync::mpsc::channel();
-        window.on_window_event(move |event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                let _ = tx.send(());
+        let _timing = crate::telemetry::Timing::new("capture.cleanup.request");
+        crate::telemetry::checkpoint("capture.cleanup.request");
+        for win in crate::web::managed_windows(app)
+            .into_values()
+            .filter(|win| win.label().starts_with(&prefix))
+        {
+            // WebView2 creation pumps native messages. The blocking worker waits
+            // for each old overlay's Destroyed event before building the next window.
+            #[cfg(windows)]
+            {
+                let (tx, rx) = std::sync::mpsc::channel();
+                win.on_window_event(move |event| {
+                    if matches!(event, tauri::WindowEvent::Destroyed) {
+                        let _ = tx.send(());
+                    }
+                });
+                pending.push(rx);
             }
-        });
-        pending.push(rx);
+            let _ = win.hide();
+            let _ = crate::stash::release(&win);
+            crate::focus::restore(&win);
+            let _ = win.destroy();
+        }
+        if let Ok(mut screens) = app.state::<Captures>().0.lock() {
+            screens.retain(|_, screen| screen.generation != generation);
+        }
     }
-    cleanup(app);
-    wait_for_cleanup(pending, std::time::Duration::from_secs(5))
+    #[cfg(windows)]
+    wait_for_cleanup(pending, std::time::Duration::from_secs(5))?;
+    Ok(())
 }
 #[cfg(any(windows, test))]
 fn wait_for_cleanup(
@@ -661,11 +656,6 @@ fn wait_for_cleanup(
         rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
             .map_err(|_| "영역 선택 창 종료를 확인하지 못했습니다. 다시 시도하세요".to_string())?;
     }
-    Ok(())
-}
-#[cfg(not(windows))]
-fn cleanup_before_create(app: &tauri::AppHandle) -> Result<(), String> {
-    cleanup(app);
     Ok(())
 }
 fn cancel_selection(window: WebviewWindow) -> Result<(), String> {
@@ -692,12 +682,12 @@ fn end_selection(app: &tauri::AppHandle, generation: u64) -> Result<(), String> 
     {
         // Restore the desktop while the selection overlay still owns input.
         let restored = visibility::set(app, generation, false);
-        cleanup_before_create(app)?;
+        dismiss_overlays(app, generation)?;
         restored
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let cleanup = cleanup_before_create(app);
+        let cleanup = dismiss_overlays(app, generation);
         visibility::set(app, generation, false)?;
         cleanup
     }
@@ -959,7 +949,7 @@ fn create_from_selection(
                     .into_iter()
                     .find(|monitor| monitor.id().ok() == Some(monitor_id))
                     .ok_or("선택한 디스플레이가 분리되었습니다")?;
-                cleanup_before_create(app)?;
+                dismiss_overlays(app, generation)?;
                 #[cfg(windows)]
                 {
                     #[link(name = "dwmapi")]
