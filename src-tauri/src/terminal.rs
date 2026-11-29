@@ -130,10 +130,15 @@ pub struct Terminals {
     workers: Arc<Workers>,
     close_saves: Arc<Workers>,
     records: persistence::Records,
-    sessions: Mutex<BTreeMap<String, Slot>>,
-    // Access only with the sessions mutex acquired first. Closing a native
-    // window may call back into application code. Keep its slot until success.
-    closing: Mutex<BTreeSet<String>>,
+    registry: Mutex<SessionRegistry>,
+}
+
+#[derive(Default)]
+struct SessionRegistry {
+    slots: BTreeMap<String, Slot>,
+    // A native close can reenter application code. Reserve the ID until
+    // destruction and the final save finish, even after releasing the slot.
+    closing: BTreeSet<String>,
 }
 struct Start<'a> {
     _worker: Worker,
@@ -146,18 +151,18 @@ struct Start<'a> {
 }
 impl<'a> Start<'a> {
     fn reserve(state: &'a Terminals, id: &str) -> Result<Self, String> {
-        let mut sessions = state.sessions.lock().map_err(err)?;
+        let mut registry = state.registry.lock().map_err(err)?;
         if state.stopping.load(Ordering::Acquire) {
             return Err("앱이 종료 중입니다".into());
         }
-        if sessions.contains_key(id) || state.closing.lock().map_err(err)?.contains(id) {
+        if registry.slots.contains_key(id) || registry.closing.contains(id) {
             return Err("이미 시작 중이거나 시작된 세션입니다. 창을 숨겼다가 복원하세요".into());
         }
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let token = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (sender, events) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
-        sessions.insert(
+        registry.slots.insert(
             id.into(),
             Slot::Starting {
                 token,
@@ -179,18 +184,18 @@ impl<'a> Start<'a> {
         })
     }
     fn finish(&self, session: Session) -> Result<Arc<Mutex<Session>>, String> {
-        let mut sessions = self.state.sessions.lock().map_err(err)?;
+        let mut registry = self.state.registry.lock().map_err(err)?;
         if self.state.stopping.load(Ordering::Acquire)
-            || self.state.closing.lock().map_err(err)?.contains(&self.id)
-            || !matches!(sessions.get(&self.id), Some(Slot::Starting {token, ..}) if *token == self.token)
+            || registry.closing.contains(&self.id)
+            || !matches!(registry.slots.get(&self.id), Some(Slot::Starting {token, ..}) if *token == self.token)
         {
             return Err("터미널 시작이 취소되었습니다".into());
         }
-        let Some(Slot::Starting { control, .. }) = sessions.remove(&self.id) else {
+        let Some(Slot::Starting { control, .. }) = registry.slots.remove(&self.id) else {
             unreachable!()
         };
         let session = Arc::new(Mutex::new(session));
-        sessions.insert(
+        registry.slots.insert(
             self.id.clone(),
             Slot::Running {
                 token: self.token,
@@ -203,10 +208,10 @@ impl<'a> Start<'a> {
 }
 impl Drop for Start<'_> {
     fn drop(&mut self) {
-        let mut sessions = self.state.sessions.lock().unwrap();
-        if matches!(sessions.get(&self.id), Some(Slot::Starting {token, ..}) if *token == self.token)
+        let mut registry = self.state.registry.lock().unwrap();
+        if matches!(registry.slots.get(&self.id), Some(Slot::Starting {token, ..}) if *token == self.token)
         {
-            sessions.remove(&self.id);
+            registry.slots.remove(&self.id);
         }
     }
 }
@@ -419,14 +424,14 @@ fn inspect_with_title(app: &tauri::AppHandle, id: &str, ui: bool) -> Result<Valu
         .map(|(bounds, _)| bounds)
         .unwrap_or_else(|| agent.bounds.clone());
     let state = app.state::<Terminals>();
-    let sessions = state.sessions.lock().map_err(err)?;
-    let slot = sessions.get(id);
+    let registry = state.registry.lock().map_err(err)?;
+    let slot = registry.slots.get(id);
     let exit_status = match slot {
         Some(Slot::Exited { status, .. }) => Some(status.clone()),
         _ => None,
     };
     let session = slot.and_then(running);
-    drop(sessions);
+    drop(registry);
     let (pid, program, size, running, ready) = if let Some(session) = session {
         let mut s = session.lock().map_err(err)?;
         let running = observe_exit(&mut s)?;
@@ -644,9 +649,10 @@ fn session(window: &WebviewWindow) -> Result<(u64, Arc<Mutex<Session>>), String>
     let id = caller(window)?;
     window
         .state::<Terminals>()
-        .sessions
+        .registry
         .lock()
         .map_err(err)?
+        .slots
         .get(&id)
         .and_then(running_generation)
         .ok_or("실행 중인 세션이 없습니다".into())
@@ -680,15 +686,16 @@ pub fn terminal_resize(window: WebviewWindow, cols: u16, rows: u16) -> Result<()
     let dimensions = size(cols, rows)?;
     let id = caller(&window)?;
     let state = window.state::<Terminals>();
-    let sessions = state.sessions.lock().map_err(err)?;
-    if matches!(sessions.get(&id), Some(Slot::Exited { .. })) {
+    let registry = state.registry.lock().map_err(err)?;
+    if matches!(registry.slots.get(&id), Some(Slot::Exited { .. })) {
         return Ok(());
     }
-    let session = sessions
+    let session = registry
+        .slots
         .get(&id)
         .and_then(running)
         .ok_or("실행 중인 세션이 없습니다")?;
-    drop(sessions);
+    drop(registry);
     let session = session.lock().map_err(err)?;
     session.master.resize(dimensions).map_err(err)
 }
@@ -717,12 +724,9 @@ pub fn update_blocked(app: &tauri::AppHandle) -> Result<bool, String> {
 
 impl Terminals {
     fn update_blocked(&self) -> Result<bool, String> {
-        let sessions = self.sessions.lock().map_err(err)?;
+        let registry = self.registry.lock().map_err(err)?;
         // A removed slot can still have a draining pump or a child reaper.
-        // reserve and window changes take the registry lock first as well.
-        Ok(!sessions.is_empty()
-            || !self.closing.lock().map_err(err)?.is_empty()
-            || self.workers.active())
+        Ok(!registry.slots.is_empty() || !registry.closing.is_empty() || self.workers.active())
     }
 
     fn mark_exited(
@@ -732,14 +736,14 @@ impl Terminals {
         status: portable_pty::ExitStatus,
         jobs: OwnedJobs,
     ) -> bool {
-        let mut sessions = self.sessions.lock().unwrap();
-        if !matches!(sessions.get(id), Some(Slot::Running {token: current, ..}) if *current == token)
+        let mut registry = self.registry.lock().unwrap();
+        if !matches!(registry.slots.get(id), Some(Slot::Running {token: current, ..}) if *current == token)
         {
-            drop(sessions);
+            drop(registry);
             jobs.stop();
             return false;
         }
-        let old = sessions.insert(
+        let old = registry.slots.insert(
             id.to_owned(),
             Slot::Exited {
                 token,
@@ -747,7 +751,7 @@ impl Terminals {
                 jobs,
             },
         );
-        drop(sessions);
+        drop(registry);
         drop(old);
         true
     }
@@ -785,7 +789,7 @@ impl Terminals {
         }
     }
     fn stop_all(&self, refresh: impl Fn(&str, Option<&mut Session>) + Send + Sync + 'static) {
-        let slots = std::mem::take(&mut *self.sessions.lock().unwrap());
+        let slots = std::mem::take(&mut self.registry.lock().unwrap().slots);
         let refresh = Arc::new(refresh);
         let until = Instant::now() + Duration::from_millis(75);
         for (id, slot) in slots {
@@ -861,9 +865,14 @@ mod tests {
         let draining = state.workers.enter();
         assert!(state.update_blocked().unwrap());
         drop(draining);
-        state.closing.lock().unwrap().insert("terminal-909".into());
+        state
+            .registry
+            .lock()
+            .unwrap()
+            .closing
+            .insert("terminal-909".into());
         assert!(state.update_blocked().unwrap());
-        state.closing.lock().unwrap().clear();
+        state.registry.lock().unwrap().closing.clear();
         assert!(!state.update_blocked().unwrap());
     }
     #[test]
@@ -955,11 +964,11 @@ mod tests {
         let first = Start::reserve(&state, "terminal-1").unwrap();
         assert!(Start::reserve(&state, "terminal-1").is_err());
         let other = Start::reserve(&state, "terminal-2").unwrap();
-        assert!(state.sessions.try_lock().is_ok());
+        assert!(state.registry.try_lock().is_ok());
         drop(first);
         assert!(Start::reserve(&state, "terminal-1").is_ok());
         drop(other);
-        assert!(state.sessions.lock().unwrap().is_empty());
+        assert!(state.registry.lock().unwrap().slots.is_empty());
         assert!(!valid_id("agent-../x"));
         assert!(!valid_id("agent-123"));
         assert!(size(0, 24).is_err());

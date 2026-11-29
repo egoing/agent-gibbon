@@ -287,9 +287,10 @@ pub async fn terminal_folder(window: WebviewWindow, path: Option<String>) -> Res
     tauri::async_runtime::spawn_blocking(move || {
         if app
             .state::<Terminals>()
-            .sessions
+            .registry
             .lock()
             .map_err(err)?
+            .slots
             .contains_key(&id)
         {
             return Err("실행 중에는 셸에서 폴더를 변경하세요".into());
@@ -497,9 +498,10 @@ pub(super) fn refresh_path(app: &tauri::AppHandle, id: &str) -> Result<(), Strin
         return Ok(());
     }
     let session = state
-        .sessions
+        .registry
         .lock()
         .map_err(err)?
+        .slots
         .get(id)
         .and_then(running_generation);
     if let Some((token, session)) = session {
@@ -528,8 +530,8 @@ impl Terminals {
         // Serialize with all metadata writers, then recheck the slot at the
         // point of mutation. Release the registry before doing any disk I/O.
         let exists = self.records.edit_checked(root, id, source, |record| {
-            let slots = self.sessions.lock().map_err(err)?;
-            let slot = slots.get(id);
+            let registry = self.registry.lock().map_err(err)?;
+            let slot = registry.slots.get(id);
             let allowed = match owner {
                 RecordOwner::Shutdown => self.stopping.load(Ordering::Acquire) && slot.is_none(),
                 RecordOwner::Active(token) => {
@@ -902,12 +904,12 @@ pub fn request_close(window: &WebviewWindow) -> Result<(), String> {
     let app = window.app_handle();
     let id = window.label().to_string();
     let state = app.state::<Terminals>();
-    let sessions = state.sessions.lock().map_err(err)?;
-    let expected = close_identity(sessions.get(&id));
+    let registry = state.registry.lock().map_err(err)?;
+    let expected = close_identity(registry.slots.get(&id));
     let remaining_jobs =
-        matches!(sessions.get(&id), Some(Slot::Exited {jobs,..}) if jobs.may_have_jobs());
-    let session = sessions.get(&id).and_then(running);
-    drop(sessions);
+        matches!(registry.slots.get(&id), Some(Slot::Exited {jobs,..}) if jobs.may_have_jobs());
+    let session = registry.slots.get(&id).and_then(running);
+    drop(registry);
     let needs_confirm = remaining_jobs
         || session
             .as_ref()
@@ -959,10 +961,10 @@ impl<'a> WindowChange<'a> {
         id: &'a str,
         expected: Option<CloseIdentity>,
     ) -> Result<Option<Self>, String> {
-        let sessions = state.sessions.lock().map_err(err)?;
+        let mut registry = state.registry.lock().map_err(err)?;
         if state.stopping.load(Ordering::Acquire)
-            || close_identity(sessions.get(id)) != expected
-            || !state.closing.lock().map_err(err)?.insert(id.to_owned())
+            || close_identity(registry.slots.get(id)) != expected
+            || !registry.closing.insert(id.to_owned())
         {
             return Ok(None);
         }
@@ -971,8 +973,7 @@ impl<'a> WindowChange<'a> {
 }
 impl Drop for WindowChange<'_> {
     fn drop(&mut self) {
-        let _sessions = self.state.sessions.lock().unwrap();
-        self.state.closing.lock().unwrap().remove(self.id);
+        self.state.registry.lock().unwrap().closing.remove(self.id);
     }
 }
 
@@ -1049,9 +1050,10 @@ fn close_window<F>(
         return Ok(false);
     };
     let session = state
-        .sessions
+        .registry
         .lock()
         .map_err(err)?
+        .slots
         .get(id)
         .and_then(running);
     let snapshot = session.and_then(|s| SessionSnapshot::observe(&mut *s.try_lock().ok()?).ok());
@@ -1060,8 +1062,8 @@ fn close_window<F>(
     // No native calls remain. Register the final save under the slot registry
     // lock used by quit, then drop Control before either kind of disk write.
     let (slot, _save) = {
-        let mut slots = state.sessions.lock().map_err(err)?;
-        (slots.remove(id), state.close_saves.enter())
+        let mut registry = state.registry.lock().map_err(err)?;
+        (registry.slots.remove(id), state.close_saves.enter())
     };
     let snapshot = slot.map(|slot| {
         let mut snapshot = snapshot.unwrap_or_default();
@@ -1511,12 +1513,12 @@ mod lifecycle_tests {
     fn old_reservation_does_not_match_reopened_window() {
         let state = Terminals::default();
         let first = Start::reserve(&state, "terminal-1").unwrap();
-        let old = close_identity(state.sessions.lock().unwrap().get("terminal-1"));
+        let old = close_identity(state.registry.lock().unwrap().slots.get("terminal-1"));
         drop(first);
         let _next = Start::reserve(&state, "terminal-1").unwrap();
         assert_ne!(
             old,
-            close_identity(state.sessions.lock().unwrap().get("terminal-1"))
+            close_identity(state.registry.lock().unwrap().slots.get("terminal-1"))
         );
         assert_ne!(old, None);
     }
