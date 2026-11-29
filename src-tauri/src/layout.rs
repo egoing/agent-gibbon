@@ -368,12 +368,19 @@ pub fn expire_undo(app: &tauri::AppHandle) {
         }
     }
 }
+// A late content measurement can start another placement after the flight stops.
+fn cancel_pending_placement(window: &WebviewWindow) -> Result<(), String> {
+    entrance::cancel(window)?;
+    crate::sizing::cancel(window);
+    Ok(())
+}
+
 fn restore_frames(frames: Frames) -> Result<(), String> {
     for (w, d, recovery) in frames {
         if !w.is_visible().unwrap_or(false) {
             continue;
         }
-        entrance::cancel(&w)?;
+        cancel_pending_placement(&w)?;
         entrance::place(&w, d)?;
         crate::workspace::remember_frame(&w, d.position, d.size);
         crate::monitor_layout::restore_override(&w, recovery)?;

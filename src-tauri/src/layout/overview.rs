@@ -286,8 +286,7 @@ pub(crate) fn enter(app: &tauri::AppHandle, monitor: tauri::Monitor) -> Result<(
         crate::stash::show_frame(&backdrop)?;
 
         for window in &windows {
-            entrance::cancel(window)?;
-            crate::sizing::cancel(window);
+            cancel_pending_placement(window)?;
             let original = &originals[window.label()];
             if let Some(frame) =
                 remembered.and_then(|layout| layout.frame(window.label(), &original.host))
@@ -348,7 +347,7 @@ fn arrange_session(app: &tauri::AppHandle, session: &Session) -> Result<(), Stri
         .collect::<Result<Vec<_>, _>>()?;
     if let Err(e) = move_hosts(app, &windows, frames, scale, work.position.y) {
         for (window, frame) in windows.iter().zip(before) {
-            entrance::cancel(window)?;
+            cancel_pending_placement(window)?;
             entrance::place(window, frame)?;
         }
         return Err(e);
@@ -384,8 +383,7 @@ fn close(app: &tauri::AppHandle, session: &Session, animate: bool) -> Result<(),
         if !Arc::ptr_eq(&host_identity(&w), &original.host) {
             continue;
         }
-        entrance::cancel(&w)?;
-        crate::sizing::cancel(&w);
+        cancel_pending_placement(&w)?;
         let live = current_frame(&w)?;
         if live.position != original.frame.position || live.size != original.frame.size {
             if animate {
