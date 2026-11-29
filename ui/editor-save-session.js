@@ -1,7 +1,24 @@
 // Each editor owns its timer, pending write and revision-conflict state.
-function createEditorSaveSession({ getEditor, id, run, blocked, onSaved, onError, onState }) {
+function createEditorSaveSession({ getEditor, id, run, blocked, onSaved, onError, onConflict, onState }) {
   let timer, pending, paused = false, disposed = false;
+  let deferredNote;
   const cancelTimer = () => clearTimeout(timer);
+  function sync(note) {
+    const editor = getEditor();
+    const current = editor.status();
+    if (note.revision < current.revision) return current;
+    if (pending) {
+      if (!deferredNote || note.revision > deferredNote.revision) deferredNote = note;
+      return current;
+    }
+    const state = editor.sync(note);
+    if (state.conflict && state.dirty) {
+      paused = true;
+      cancelTimer();
+      onConflict();
+    }
+    return state;
+  }
   function schedule() {
     cancelTimer();
     const state = getEditor()?.status();
@@ -35,7 +52,16 @@ function createEditorSaveSession({ getEditor, id, run, blocked, onSaved, onError
     }).finally(() => {
       pending = null;
       editor.pending(false);
-      if (!disposed) { onState(); schedule(); }
+      const observed = deferredNote;
+      deferredNote = undefined;
+      if (!disposed) {
+        if (observed) {
+          try { sync(observed); }
+          catch (error) { paused = true; onError(error); }
+        }
+        onState();
+        schedule();
+      }
     });
     onState();
     return pending;
@@ -47,7 +73,7 @@ function createEditorSaveSession({ getEditor, id, run, blocked, onSaved, onError
     return true;
   }
   return {
-    save, flush, schedule, cancelTimer,
+    save, flush, schedule, sync, cancelTimer,
     handleSaveShortcut(event, action = flush) {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 's') return;
       if (event.isComposing || event.keyCode === 229 || getEditor()?.status().composing) return;
@@ -56,7 +82,6 @@ function createEditorSaveSession({ getEditor, id, run, blocked, onSaved, onError
     },
     get saving() { return !!pending; },
     get paused() { return paused; },
-    pause() { paused = true; cancelTimer(); },
     resume() { paused = false; },
     dispose() { disposed = true; cancelTimer(); },
   };

@@ -32,12 +32,13 @@ function managerEditor(id, target, tools, invoke) {
     run: work => work({invoke}),
     blocked: (automatic = true) => disposed || loading || (automatic && (!initialized || !!problem)),
     onSaved() { problem = ''; },
+    onConflict() { problem = createEditorSaveSession.conflictMessage; },
     onError(error) { problem = String(error); paint(); },
     onState: paint,
   });
   function changed() { paint(); saves.schedule(); }
   async function read(revision, discard = false) {
-    if (disposed || loading || saves.saving || (initialized && !discard && state().revision >= Number(revision))) return;
+    if (disposed || loading || (discard && saves.saving) || (initialized && !discard && state().revision >= Number(revision))) return;
     loading = true;
     if (discard) editor.lock(true);
     try {
@@ -49,13 +50,9 @@ function managerEditor(id, target, tools, invoke) {
         editor = await createMemoEditor(root, changed);
         if (disposed) { editor.destroy(); return; }
       }
-      if (saves.saving || state().revision > note.revision) return;
+      if (state().revision > note.revision) return;
       if (discard) editor.discard(note);
-      else if (editor.sync(note).conflict) {
-        problem = createEditorSaveSession.conflictMessage;
-        saves.pause();
-        return;
-      }
+      else if (saves.sync(note).conflict || saves.saving) return;
       saves.resume();
       initialized = true;
       root.hidden = false;

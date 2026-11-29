@@ -46,6 +46,9 @@ const saves = createEditorSaveSession({
   blocked: (automatic = true) => exporting || (automatic && restoredConflict()),
   onSaved: onNoteSaved,
   onError: failure,
+  onConflict() {
+    if (notice?.text !== externalDraftMessage) notify(externalDraftMessage, 'error', true);
+  },
   onState() {
     $('save').disabled = !editing || saves.saving || composition;
     publishFeedback();
@@ -163,7 +166,7 @@ function restoreDiscarded(generation) {
   if (!discardedDraft || generation !== discardGeneration || !memoVisible || folded || stashActive || latestNote?.capture ||
       editing || saves.saving || exporting || composition || editor.status().composing) return;
   // A snapshot received during composition may not have reached the editor yet.
-  const state = editor.sync(latestNote);
+  const state = saves.sync(latestNote);
   if (state.dirty || state.conflict) return;
   if (editor.restore(discardedDraft)) {
     discardedDraft = null;
@@ -262,15 +265,11 @@ async function refresh(schedule = true) {
       $('editor').hidden = !!state.note.capture;
       $('content').hidden = !state.note.capture;
       if (!state.note.capture) {
-        const editorState = editor.sync(state.note);
+        const editorState = saves.sync(state.note);
         composition = editorState.composing;
         sourceMode = editorState.sourceMode;
         $('save').disabled = !editing || saves.saving || composition;
-        if (editorState.conflict && editing) {
-          saves.pause();
-          if (notice?.text !== externalDraftMessage) notify(externalDraftMessage, 'error', true);
-        }
-        else if (sourceMode && !editing && !notice) notify(createEditorSaveSession.sourceModeMessage, 'tip', true);
+        if (sourceMode && !editing && !notice) notify(createEditorSaveSession.sourceModeMessage, 'tip', true);
       }
       window.jajanMemoToolbar.setKind(state.note.capture ? 'image' : 'text');
       $('font-size').disabled = !!state.note.capture;
