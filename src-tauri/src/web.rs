@@ -211,6 +211,10 @@ pub fn inspect(app: &tauri::AppHandle, id: &str) -> Result<Value, String> {
     if r.session.closing() {
         return Err("웹 창 종료 중입니다".into());
     }
+    inspect_record(app, id, &r)
+}
+
+fn inspect_record(app: &tauri::AppHandle, id: &str, r: &Record) -> Result<Value, String> {
     let w = r.host.clone();
     let content = app.get_webview(&format!("webpage-{id}"));
     let current_url = current_webview_url(content.as_ref().unwrap_or(w.as_ref()), &r.session);
@@ -220,16 +224,27 @@ pub fn inspect(app: &tauri::AppHandle, id: &str) -> Result<Value, String> {
     )
 }
 pub fn entries(app: &tauri::AppHandle) -> Result<Vec<Value>, String> {
-    let ids: Vec<_> = app
-        .state::<Windows>()
-        .0
-        .lock()
-        .map_err(err)?
-        .iter()
-        .filter(|(_, r)| !r.session.closing())
-        .map(|(id, _)| id.clone())
-        .collect();
-    ids.iter().map(|id| inspect(app, id)).collect()
+    session_rows(app, |id, record| inspect_record(app, id, record))
+}
+
+// Holding the registry lock across native window queries can block destruction.
+// Keep each session with its row even if its public ID is reused during the query.
+fn session_rows(
+    app: &tauri::AppHandle,
+    read_row: impl Fn(&str, &Record) -> Result<Value, String>,
+) -> Result<Vec<Value>, String> {
+    let records = app.state::<Windows>().0.lock().map_err(err)?.clone();
+    let mut rows = Vec::with_capacity(records.len());
+    for (id, record) in records {
+        if record.session.closing() {
+            continue;
+        }
+        let row = read_row(&id, &record);
+        if !record.session.closing() {
+            rows.push(row?);
+        }
+    }
+    Ok(rows)
 }
 #[cfg(target_os = "macos")]
 pub(crate) fn dock_windows(app: &tauri::AppHandle) -> Vec<(WebviewWindow, String)> {
@@ -261,24 +276,14 @@ pub(crate) fn host_title(id: &str) -> String {
 // Poll only registered hosts. CLI inspect also queries the remote view, reads
 // color storage and measures geometry, none of which the manager needs.
 pub(crate) fn manager_entries(app: &tauri::AppHandle) -> Result<Vec<Value>, String> {
-    let records = app.state::<Windows>().0.lock().map_err(err)?.clone();
-    let mut rows = Vec::with_capacity(records.len());
-    for (id, record) in records {
-        if record.session.closing() {
-            continue;
-        }
-        let visible = crate::manager::window_visible(&record.host);
-        // A retiring native host must not make every other row unavailable.
-        if record.session.closing() {
-            continue;
-        }
-        rows.push(json!({
+    session_rows(app, |id, record| {
+        let visible = crate::manager::window_visible(&record.host)?;
+        Ok(json!({
             "id":id, "kind":"web", "session":record.session.generation.to_string(),
-            "sourceTitle":host_title(&id), "title":record.url.as_deref().unwrap_or_else(|| crate::language::tr("웹 시작")),
-            "visible":visible?
-        }));
-    }
-    Ok(rows)
+            "sourceTitle":host_title(id), "title":record.url.as_deref().unwrap_or_else(|| crate::language::tr("웹 시작")),
+            "visible":visible
+        }))
+    })
 }
 
 pub(crate) fn set_manager_visibility(
