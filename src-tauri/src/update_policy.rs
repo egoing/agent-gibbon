@@ -59,8 +59,27 @@ pub fn idle_hold_reason(idle_seconds: Option<f64>, threshold: f64) -> Option<&'s
     }
 }
 
-pub fn idle_allows_install(automatic: bool, idle_seconds: Option<f64>, threshold: f64) -> bool {
-    !automatic || idle_hold_reason(idle_seconds, threshold).is_none()
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum InstallRequest {
+    Background,
+    User,
+    DeveloperTest,
+}
+
+impl InstallRequest {
+    pub(super) fn accepts_package(self, manual_test: bool) -> bool {
+        match self {
+            Self::Background | Self::User => !manual_test,
+            Self::DeveloperTest => manual_test,
+        }
+    }
+
+    pub(super) fn allows_input_state(self, idle_seconds: Option<f64>, threshold: f64) -> bool {
+        match self {
+            Self::Background => idle_hold_reason(idle_seconds, threshold).is_none(),
+            Self::User | Self::DeveloperTest => true,
+        }
+    }
 }
 
 pub fn ready_hold_reason(
@@ -185,10 +204,10 @@ mod tests {
 
     #[test]
     fn manual_install_skips_only_the_idle_gate() {
-        assert!(!idle_allows_install(true, Some(40.0), 300.0));
-        assert!(idle_allows_install(false, Some(40.0), 300.0));
-        assert!(!idle_allows_install(true, None, 300.0));
-        assert!(idle_allows_install(true, Some(300.0), 300.0));
+        assert!(!InstallRequest::Background.allows_input_state(Some(40.0), 300.0));
+        assert!(InstallRequest::User.allows_input_state(Some(40.0), 300.0));
+        assert!(!InstallRequest::Background.allows_input_state(None, 300.0));
+        assert!(InstallRequest::Background.allows_input_state(Some(300.0), 300.0));
     }
 
     #[test]
