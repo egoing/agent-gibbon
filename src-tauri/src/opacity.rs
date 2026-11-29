@@ -340,7 +340,6 @@ mod tests {
 // restores full opacity without changing the stored choice or note document.
 use serde::{Deserialize, Serialize};
 use std::{
-    io::Write,
     path::{Path, PathBuf},
 };
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -378,12 +377,7 @@ fn save(path: &Path, choice: Choice) -> Result<(), String> {
         builder.mode(0o700);
     }
     builder.create(parent).map_err(|e| e.to_string())?;
-    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    serde_json::to_writer(&mut file, &choice).map_err(|e| e.to_string())?;
-    file.flush().map_err(|e| e.to_string())?;
-    file.as_file().sync_all().map_err(|e| e.to_string())?;
-    file.persist(path).map_err(|e| e.to_string())?;
-    Ok(())
+    crate::storage::replace_json(path, &choice)
 }
 #[derive(Default)]
 struct Wheel {

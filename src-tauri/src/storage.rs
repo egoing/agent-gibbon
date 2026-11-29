@@ -11,6 +11,17 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+/// Replace a JSON file in an existing directory only after its contents reach disk.
+pub(crate) fn replace_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    let parent = path.parent().ok_or("저장할 디렉터리가 없습니다")?;
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut file, value).map_err(|e| e.to_string())?;
+    file.flush().map_err(|e| e.to_string())?;
+    file.as_file().sync_all().map_err(|e| e.to_string())?;
+    file.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn entry_type_is_directory(path: &Path) -> Result<bool, String> {
     fs::symlink_metadata(path)
         .map(|m| m.is_dir())

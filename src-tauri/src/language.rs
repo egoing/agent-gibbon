@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
-    io::Write,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex, RwLock},
 };
@@ -80,12 +79,7 @@ fn load(path: &Path) -> Result<Choice, String> {
 fn save(path: &Path, choice: Choice) -> Result<(), String> {
     let dir = path.parent().ok_or("Missing settings directory")?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    serde_json::to_writer(&mut temp, &choice).map_err(|e| e.to_string())?;
-    temp.flush().map_err(|e| e.to_string())?;
-    temp.as_file().sync_all().map_err(|e| e.to_string())?;
-    temp.persist(path).map_err(|e| e.to_string())?;
-    Ok(())
+    crate::storage::replace_json(path, &choice)
 }
 
 pub fn initialize(app: &tauri::AppHandle) -> Result<(), String> {
