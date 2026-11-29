@@ -4,7 +4,9 @@ const followUp = el('follow-up');
 let visit = null;
 let timer;
 let inFlight = false;
-let queuedOpen = null;
+let pageActive = true;
+// undefined means no request, null requests a refresh, and a card ID opens settings.
+let pendingRequest;
 
 function setScope(shortcut) {
   el('screen').closest('section').hidden = shortcut;
@@ -21,18 +23,13 @@ function showHint(id, message, paths) {
 }
 
 async function check(openId) {
-  clearTimeout(timer);
-  if (inFlight) {
-    if (openId) queuedOpen = openId;
-    return;
-  }
-  inFlight = true;
   if (openId) {
     visit = { id: openId, left: false, returned: false };
     followUp.hidden = true;
     followUp.querySelector('details').open = false;
   }
 
+  const checkedAfterReturn = visit?.returned;
   try {
     const action = openId || (visit ? 'observe-' + visit.id : 'status');
     const [screen, access, path, , application] = await window.__TAURI__.core.invoke('permission_guide', { action });
@@ -44,7 +41,7 @@ async function check(openId) {
     if (visit && allowed[visit.id]) {
       visit = null;
       followUp.hidden = true;
-    } else if (visit?.returned) {
+    } else if (checkedAfterReturn) {
       if (el('path').textContent !== path) el('path').textContent = path;
       el('application-label').hidden = !application;
       if (el('application-path').textContent !== (application || '')) {
@@ -59,7 +56,7 @@ async function check(openId) {
     if (openId) {
       visit = null;
       showHint(openId, '설정을 열지 못했습니다. 다시 시도하세요.', false);
-    } else if (visit?.returned) {
+    } else if (checkedAfterReturn) {
       showHint(visit.id, '권한 상태를 확인하지 못했습니다. 잠시 후 다시 확인합니다.', false);
     } else if (!visit) {
       for (const button of buttons) {
@@ -68,19 +65,28 @@ async function check(openId) {
         }
       }
     }
-  } finally {
-    inFlight = false;
-    if (queuedOpen) {
-      const next = queuedOpen;
-      queuedOpen = null;
-      check(next);
-    } else {
-      timer = setTimeout(refresh, 1000);
-    }
   }
 }
 
-function refresh() { check(null); }
+async function requestCheck(openId) {
+  if (!pageActive) return;
+  clearTimeout(timer);
+  if (openId || pendingRequest === undefined) pendingRequest = openId;
+  if (inFlight) return;
+  inFlight = true;
+  try {
+    while (pendingRequest !== undefined) {
+      const next = pendingRequest;
+      pendingRequest = undefined;
+      await check(next);
+    }
+  } finally {
+    inFlight = false;
+    if (pageActive) timer = setTimeout(refresh, 1000);
+  }
+}
+
+function refresh() { requestCheck(null); }
 function leave() {
   if (visit) visit.left = true;
 }
@@ -88,9 +94,18 @@ function resume() {
   if (visit?.left) visit.returned = true;
   refresh();
 }
-for (const button of buttons) button.onclick = () => check(button.id);
+for (const button of buttons) button.onclick = () => requestCheck(button.id);
 window.addEventListener('blur', leave);
 window.addEventListener('focus', resume);
 document.addEventListener('visibilitychange', () => document.hidden ? leave() : resume());
-window.addEventListener('pagehide', () => clearTimeout(timer));
+window.addEventListener('pagehide', () => {
+  pageActive = false;
+  pendingRequest = undefined;
+  clearTimeout(timer);
+});
+window.addEventListener('pageshow', () => {
+  if (pageActive) return;
+  pageActive = true;
+  resume();
+});
 refresh();
