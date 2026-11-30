@@ -2,7 +2,7 @@
 mod visibility;
 #[cfg(target_os = "macos")]
 mod window_order;
-use crate::sizing::TOOLBAR_ROW_HEIGHT;
+use crate::sizing::{REGION_MINIMUM, TOOLBAR_ROW_HEIGHT};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -42,7 +42,46 @@ struct Screen {
     bounds: ImageNote,
 }
 #[derive(Default)]
-pub struct Captures(Mutex<BTreeMap<String, Screen>>);
+pub struct Captures {
+    screens: Mutex<BTreeMap<String, Screen>>,
+    // Lifecycle workers wait for destruction. UI callbacks may only poll completed entries.
+    #[cfg(windows)]
+    retiring: Mutex<RetiringOverlays>,
+}
+
+#[cfg(any(windows, test))]
+type RetiringOverlays = BTreeMap<String, std::sync::mpsc::Receiver<()>>;
+
+#[cfg(windows)]
+struct OverlayCleanupWatch(std::sync::mpsc::Sender<(String, std::sync::mpsc::Sender<()>)>);
+
+#[cfg(windows)]
+fn install_cleanup_watch(app: &tauri::AppHandle) -> Result<(), String> {
+    let (requests, incoming) = std::sync::mpsc::channel::<(String, std::sync::mpsc::Sender<()>)>();
+    let mut watching = Vec::new();
+    app.plugin(
+        tauri::plugin::Builder::<tauri::Wry>::new("capture-cleanup")
+            .on_event(move |app, event| {
+                if matches!(event, tauri::RunEvent::MainEventsCleared) {
+                    watching.extend(incoming.try_iter());
+                    watching.retain(|(label, done)| {
+                        if app.get_window(label).is_some() {
+                            return true;
+                        }
+                        // Wry drops its WebViews after dispatching Destroyed. Observe the
+                        // native registry after that dispatch, on the event loop itself.
+                        let _ = done.send(());
+                        false
+                    });
+                }
+            })
+            .build(),
+    )
+    .map_err(err)?;
+    app.manage(OverlayCleanupWatch(requests));
+    Ok(())
+}
+
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -75,6 +114,8 @@ fn trace(stage: &str) {
 }
 
 pub fn install(app: &tauri::AppHandle) -> Result<(), String> {
+    #[cfg(windows)]
+    install_cleanup_watch(app)?;
     app.manage(visibility::Visibility::default());
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
     app.plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -205,9 +246,8 @@ pub fn trigger(app: &tauri::AppHandle, mode: SelectionMode) {
 }
 fn launch(app: &tauri::AppHandle, mode: SelectionMode, generation: u64) {
     if let Err(error) = begin(app, mode, generation) {
-        let _ = cleanup_before_create(app);
-        if let Err(e) = visibility::set(app, generation, false) {
-            eprintln!("모아보기 재표시 실패: {e}");
+        if let Err(e) = end_selection(app, generation) {
+            eprintln!("영역 선택 준비 실패 후 복원 오류: {e}");
         }
         if let Some(tray) = app.tray_by_id("jajan") {
             let _ = tray.set_tooltip(Some(format!("화면 캡처 실패: {error}")));
@@ -216,17 +256,26 @@ fn launch(app: &tauri::AppHandle, mode: SelectionMode, generation: u64) {
     }
 }
 pub fn update_blocked(app: &tauri::AppHandle) -> bool {
-    LAUNCH_QUEUED.load(Ordering::Acquire)
-        || app
-            .state::<Captures>()
-            .0
-            .lock()
-            .map(|s| !s.is_empty())
-            .unwrap_or(true)
+    let state = app.state::<Captures>();
+    if LAUNCH_QUEUED.load(Ordering::Acquire)
+        || state.screens.lock().map(|s| !s.is_empty()).unwrap_or(true)
+    {
+        return true;
+    }
+    #[cfg(windows)]
+    return state
+        .retiring
+        .try_lock()
+        .map_or(true, |mut pending| {
+            pending.retain(|_, signal| signal.try_recv().is_err());
+            !pending.is_empty()
+        });
+    #[cfg(not(windows))]
+    false
 }
 pub fn active(app: &tauri::AppHandle) -> bool {
     app.state::<Captures>()
-        .0
+        .screens
         .lock()
         .map(|s| !s.is_empty())
         .unwrap_or(false)
@@ -486,12 +535,24 @@ fn begin(app: &tauri::AppHandle, mode: SelectionMode, generation: u64) -> Result
     if let Some(guide) = app.get_webview_window(PERMISSION_GUIDE_LABEL) {
         guide.close().map_err(err)?;
     }
-    if !app.state::<Captures>().0.lock().map_err(err)?.is_empty() {
+    if !app
+        .state::<Captures>()
+        .screens
+        .lock()
+        .map_err(err)?
+        .is_empty()
+    {
         return Ok(());
     }
     // Capture every display before creating any overlays, so dimming never enters the PNG.
     #[cfg(windows)]
-    visibility::set(app, generation, true)?;
+    {
+        let state = app.state::<Captures>();
+        let mut retiring = state.retiring.lock().map_err(err)?;
+        destroy_retiring_overlays(app, &mut retiring)?;
+        drop(retiring);
+        visibility::set(app, generation, true)?;
+    }
     let mut screens = BTreeMap::new();
     let monitors = {
         let _timing = crate::telemetry::Timing::new("capture.screen.enumerate");
@@ -555,7 +616,7 @@ fn begin(app: &tauri::AppHandle, mode: SelectionMode, generation: u64) -> Result
         );
     }
     trace("display bounds ready");
-    *app.state::<Captures>().0.lock().map_err(err)? = screens;
+    *app.state::<Captures>().screens.lock().map_err(err)? = screens;
     for (label, b, outlines) in displays {
         #[cfg(target_os = "macos")]
         let _passive = crate::app_activation::passive_creation();
@@ -609,66 +670,94 @@ fn selection_position(x: f64, y: f64) -> tauri::Position {
 fn set_position(win: &WebviewWindow, x: f64, y: f64) -> Result<(), String> {
     win.set_position(selection_position(x, y)).map_err(err)
 }
-fn cleanup(app: &tauri::AppHandle) {
-    let _timing = crate::telemetry::Timing::new("capture.cleanup.request");
-    crate::telemetry::checkpoint("capture.cleanup.request");
-    for win in crate::web::managed_windows(app)
-        .values()
-        .filter(|w| w.label().starts_with("capture-"))
-    {
-        // Remove the native surface before its WebView backing store is dismantled.
-        let _ = win.hide();
-        let _ = crate::stash::release(win);
-        crate::focus::restore(win);
-        let _ = win.destroy();
+fn dismiss_overlays(app: &tauri::AppHandle, generation: u64) -> Result<(), String> {
+    let state = app.state::<Captures>();
+    #[cfg(windows)]
+    let mut retiring = state.retiring.lock().map_err(err)?;
+    let labels: Vec<_> = {
+        let mut screens = state.screens.lock().map_err(err)?;
+        let labels = screens
+            .iter()
+            .filter(|(_, screen)| screen.generation == generation)
+            .map(|(label, _)| label.clone())
+            .collect();
+        screens.retain(|_, screen| screen.generation != generation);
+        labels
+    };
+    if labels.is_empty() {
+        return Ok(());
     }
-    if let Ok(mut screens) = app.state::<Captures>().0.lock() {
-        screens.clear();
-    }
-}
-// destroy() only queues native destruction. WebView2 creation pumps window
-// messages. A stall recurred after the first async change, so also order old
-// overlay destruction before the next build. Destroyed listeners run before
-// WebviewWrapper::drop; the worker queues the next creation event, which Tao
-// handles after completing destruction. No UI callback waits on this barrier.
-#[cfg(windows)]
-fn cleanup_before_create(app: &tauri::AppHandle) -> Result<(), String> {
-    let mut pending = Vec::new();
-    for window in crate::web::managed_windows(app)
-        .into_values()
-        .filter(|w| w.label().starts_with("capture-"))
     {
-        let (tx, rx) = std::sync::mpsc::channel();
-        window.on_window_event(move |event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                let _ = tx.send(());
+        let _timing = crate::telemetry::Timing::new("capture.cleanup.request");
+        crate::telemetry::checkpoint("capture.cleanup.request");
+        for label in labels {
+            #[cfg(windows)]
+            {
+                let (tx, rx) = std::sync::mpsc::channel();
+                // Creation for this generation has finished and its labels are never reused.
+                retiring.insert(label.clone(), rx);
+                app.state::<OverlayCleanupWatch>()
+                    .0
+                    .send((label.clone(), tx))
+                    .map_err(err)?;
             }
-        });
-        pending.push(rx);
+            let Some(win) = app.get_webview_window(&label) else {
+                continue;
+            };
+            let _ = win.hide();
+            let _ = crate::stash::release(&win);
+            crate::focus::restore(&win);
+            #[cfg(not(windows))]
+            let _ = win.destroy();
+        }
     }
-    cleanup(app);
-    wait_for_cleanup(pending, std::time::Duration::from_secs(5))
+    #[cfg(windows)]
+    destroy_retiring_overlays(app, &mut retiring)?;
+    Ok(())
 }
+
+#[cfg(windows)]
+fn destroy_retiring_overlays(
+    app: &tauri::AppHandle,
+    retiring: &mut RetiringOverlays,
+) -> Result<(), String> {
+    if retiring.is_empty() {
+        return Ok(());
+    }
+    // Wake the observer even if every window was already destroyed before retirement.
+    app.run_on_main_thread(|| {}).map_err(err)?;
+    let mut failure = None;
+    for label in retiring.keys() {
+        if let Some(window) = app.get_window(label) {
+            if let Err(error) = window.destroy() {
+                failure.get_or_insert_with(|| err(error));
+            }
+        }
+    }
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    wait_for_cleanup(retiring, std::time::Duration::from_secs(5))
+}
+
 #[cfg(any(windows, test))]
 fn wait_for_cleanup(
-    pending: Vec<std::sync::mpsc::Receiver<()>>,
+    pending: &mut RetiringOverlays,
     timeout: std::time::Duration,
 ) -> Result<(), String> {
     let _timing = crate::telemetry::Timing::new("capture.cleanup.wait");
     crate::telemetry::checkpoint("capture.cleanup.wait");
     let deadline = std::time::Instant::now() + timeout;
-    for rx in pending {
-        rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+    while let Some(entry) = pending.first_entry() {
+        entry
+            .get()
+            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
             .map_err(|_| "영역 선택 창 종료를 확인하지 못했습니다. 다시 시도하세요".to_string())?;
+        entry.remove();
     }
     Ok(())
 }
-#[cfg(not(windows))]
-fn cleanup_before_create(app: &tauri::AppHandle) -> Result<(), String> {
-    cleanup(app);
-    Ok(())
-}
-fn cancel_selection(window: WebviewWindow) -> Result<(), String> {
+fn cancel_selection(window: &WebviewWindow) -> Result<bool, String> {
     if !window.label().starts_with("capture-") {
         return Err("캡처 창이 아닙니다".into());
     }
@@ -676,15 +765,16 @@ fn cancel_selection(window: WebviewWindow) -> Result<(), String> {
     // selection. Every overlay label includes its generation.
     let selection = window
         .state::<Captures>()
-        .0
+        .screens
         .lock()
         .map_err(err)?
         .get(window.label())
         .map(|screen| screen.generation);
-    if let Some(generation) = selection {
-        end_selection(window.app_handle(), generation)?;
-    }
-    Ok(())
+    let Some(generation) = selection else {
+        return Ok(false);
+    };
+    end_selection(window.app_handle(), generation)?;
+    Ok(true)
 }
 
 fn end_selection(app: &tauri::AppHandle, generation: u64) -> Result<(), String> {
@@ -692,12 +782,12 @@ fn end_selection(app: &tauri::AppHandle, generation: u64) -> Result<(), String> 
     {
         // Restore the desktop while the selection overlay still owns input.
         let restored = visibility::set(app, generation, false);
-        cleanup_before_create(app)?;
+        dismiss_overlays(app, generation)?;
         restored
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let cleanup = cleanup_before_create(app);
+        let cleanup = dismiss_overlays(app, generation);
         visibility::set(app, generation, false)?;
         cleanup
     }
@@ -705,13 +795,16 @@ fn end_selection(app: &tauri::AppHandle, generation: u64) -> Result<(), String> 
 #[cfg(windows)]
 #[tauri::command]
 pub async fn cancel_capture(window: WebviewWindow) -> Result<(), String> {
-    lifecycle("capture.cancel", move || cancel_selection(window)).await
+    lifecycle("capture.cancel", move || {
+        cancel_selection(&window).map(|_| ())
+    })
+    .await
 }
 #[cfg(not(windows))]
 #[tauri::command]
 pub fn cancel_capture(window: WebviewWindow) -> Result<(), String> {
     let _root = crate::telemetry::Timing::new("capture.cancel");
-    cancel_selection(window)
+    cancel_selection(&window).map(|_| ())
 }
 #[tauri::command]
 pub fn capture_ready(window: WebviewWindow) -> Result<(), String> {
@@ -719,7 +812,7 @@ pub fn capture_ready(window: WebviewWindow) -> Result<(), String> {
     let app = window.app_handle();
     let labels = {
         let state = app.state::<Captures>();
-        let mut screens = state.0.lock().map_err(err)?;
+        let mut screens = state.screens.lock().map_err(err)?;
         screens
             .get_mut(window.label())
             .ok_or("캡처가 종료되었습니다")?
@@ -734,7 +827,7 @@ pub fn capture_ready(window: WebviewWindow) -> Result<(), String> {
     {
         let state = app.state::<Captures>();
         let generation = state
-            .0
+            .screens
             .lock()
             .map_err(err)?
             .get(window.label())
@@ -784,7 +877,7 @@ pub fn capture_ready(window: WebviewWindow) -> Result<(), String> {
         // WebView viewport with the source pixels before accepting selection.
         let screens = app
             .state::<Captures>()
-            .0
+            .screens
             .lock()
             .map_err(err)?
             .iter()
@@ -810,7 +903,9 @@ pub fn capture_ready(window: WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 fn failed_selection(window: WebviewWindow) -> Result<(), String> {
-    cancel_selection(window.clone())?;
+    if !cancel_selection(&window)? {
+        return Ok(());
+    }
     if let Some(tray) = window.app_handle().tray_by_id("jajan") {
         let _ = tray.set_tooltip(Some(crate::language::tr(
             "화면 이미지 로딩 실패. 캡처를 다시 실행하세요.",
@@ -891,7 +986,7 @@ fn finish_selection(
     if result.is_err() {
         // Failures before end_selection (for example a disconnected display)
         // still own a live selection. A stale overlay cannot cancel a newer one.
-        if let Err(error) = cancel_selection(window) {
+        if let Err(error) = cancel_selection(&window) {
             eprintln!("영역 선택 실패 후 복원 오류: {error}");
         }
     }
@@ -911,7 +1006,7 @@ fn create_from_selection(
     let scale = window.scale_factor().map_err(err)?;
     let (bounds, mode, generation, region) = {
         let state = app.state::<Captures>();
-        let screens = state.0.lock().map_err(err)?;
+        let screens = state.screens.lock().map_err(err)?;
         let s = screens.get(window.label()).ok_or("캡처가 종료되었습니다")?;
         let region = {
             let _timing = crate::telemetry::Timing::new("capture.selection.validate");
@@ -948,7 +1043,7 @@ fn create_from_selection(
             {
                 let monitor_id = app
                     .state::<Captures>()
-                    .0
+                    .screens
                     .lock()
                     .map_err(err)?
                     .get(window.label())
@@ -959,7 +1054,7 @@ fn create_from_selection(
                     .into_iter()
                     .find(|monitor| monitor.id().ok() == Some(monitor_id))
                     .ok_or("선택한 디스플레이가 분리되었습니다")?;
-                cleanup_before_create(app)?;
+                dismiss_overlays(app, generation)?;
                 #[cfg(windows)]
                 {
                     #[link(name = "dwmapi")]
@@ -1029,7 +1124,7 @@ pub fn place(win: &WebviewWindow, bounds: &ImageNote) -> Result<(), String> {
     crate::sizing::set_image_toolbar_below(win, below)?;
     let bounds = image_window_bounds(bounds, position_scale, below);
     crate::sizing::manual_resize(win.clone(), win.state::<crate::sizing::Sizes>())?;
-    win.set_min_size(Some(tauri::LogicalSize::new(2.0, 2.0)))
+    win.set_min_size(Some(REGION_MINIMUM))
         .map_err(err)?;
     crate::sizing::constrain_image(win, bounds.width, bounds.height)?;
     set_position(win, bounds.x, bounds.y)?;
@@ -1081,7 +1176,7 @@ pub(crate) fn create_text_note(
                 .map_err(err)?
                 .insert(id.clone(), note);
             crate::sizing::manual_resize(win.clone(), win.state::<crate::sizing::Sizes>())?;
-            win.set_min_size(Some(tauri::LogicalSize::new(2.0, 2.0)))
+            win.set_min_size(Some(REGION_MINIMUM))
                 .map_err(err)?;
             set_position(&win, bounds.x, bounds.y)?;
             #[cfg(windows)]
@@ -1248,7 +1343,11 @@ mod tests {
         let (second, second_done) = mpsc::sync_channel(0);
         let (created, result) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            let completed = wait_for_cleanup(vec![first_done, second_done], Duration::from_secs(2));
+            let mut pending = RetiringOverlays::from([
+                ("first".into(), first_done),
+                ("second".into(), second_done),
+            ]);
+            let completed = wait_for_cleanup(&mut pending, Duration::from_secs(2));
             created.send(completed).unwrap();
         });
         first.send(()).unwrap();
@@ -1264,11 +1363,16 @@ mod tests {
     fn transition_does_not_continue_after_missing_destroy_acknowledgment() {
         use std::{sync::mpsc, time::Duration};
         let (tx, rx) = mpsc::channel();
-        assert!(wait_for_cleanup(vec![rx], Duration::ZERO).is_err());
-        drop(tx);
+        let mut pending = RetiringOverlays::from([("old".into(), rx)]);
+        assert!(wait_for_cleanup(&mut pending, Duration::ZERO).is_err());
+        tx.send(()).unwrap();
+        wait_for_cleanup(&mut pending, Duration::ZERO).unwrap();
+        assert!(pending.is_empty());
         let (tx, rx) = mpsc::channel();
         drop(tx);
-        assert!(wait_for_cleanup(vec![rx], Duration::from_secs(2)).is_err());
+        pending.insert("disconnected".into(), rx);
+        assert!(wait_for_cleanup(&mut pending, Duration::from_secs(2)).is_err());
+        assert!(pending.contains_key("disconnected"));
     }
     #[test]
     fn selected_origin_keeps_desktop_coordinate_units() {

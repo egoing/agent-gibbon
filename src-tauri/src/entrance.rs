@@ -1,6 +1,6 @@
 //! Main-thread window movement; sleeping happens only on the worker thread.
 use std::{
-    collections::BTreeMap,
+    collections::{btree_map::Entry, btree_map::OccupiedEntry, BTreeMap},
     sync::{mpsc, Mutex},
     time::{Duration, Instant},
 };
@@ -32,7 +32,7 @@ fn trace(window: &WebviewWindow, event: &str, data: impl FnOnce() -> serde_json:
     }
 }
 fn flight_trace(flight: &Flight) -> serde_json::Value {
-    serde_json::json!({"generation":format!("{:?}",flight.started),"expected":flight.expected,
+    serde_json::json!({"generation":flight.generation.to_string(),"expected":flight.expected,
         "destination":{"position":flight.destination.position,"size":flight.destination.size,"scale":flight.destination.scale}})
 }
 
@@ -52,15 +52,37 @@ pub struct Destination {
     pub size: tauri::PhysicalSize<u32>,
 }
 
+#[derive(Clone, Copy)]
 struct Flight {
     destination: Destination,
     expected: Point,
-    started: Instant,
+    generation: u64,
     motion: Motion,
     from_size: Option<tauri::LogicalSize<f64>>,
 }
 #[derive(Default)]
 pub struct Entrances(Mutex<BTreeMap<String, Flight>>);
+
+fn next_generation() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+// Native frame writes may reenter window handlers. Keep the reservation visible
+// during those calls and only commit a callback to its original flight.
+fn with_current<T>(
+    window: &WebviewWindow,
+    generation: u64,
+    action: impl FnOnce(OccupiedEntry<'_, String, Flight>) -> T,
+) -> Result<Option<T>, String> {
+    let state = window.state::<Entrances>();
+    let mut flights = state.0.lock().map_err(|e| e.to_string())?;
+    match flights.entry(window.label().into()) {
+        Entry::Occupied(entry) if entry.get().generation == generation => Ok(Some(action(entry))),
+        _ => Ok(None),
+    }
+}
 
 // macOS positions on different displays must share desktop logical coordinates.
 // Tao reports the cursor at primary scale and each window/monitor at its own scale.
@@ -181,6 +203,7 @@ pub fn place(window: &WebviewWindow, destination: Destination) -> Result<(), Str
 
 // Latch the first deliberate movement, even during the minimum one-second hold.
 // A timer alone cannot start movement; later reversals do not cancel it.
+#[derive(Clone, Copy)]
 struct Motion {
     shown_at: Instant,
     moved: bool,
@@ -247,6 +270,10 @@ pub fn finish(window: &WebviewWindow) -> Result<(), String> {
         .lock()
         .map_err(|e| e.to_string())?
         .remove(window.label());
+    finish_flight(window, flight)
+}
+
+fn finish_flight(window: &WebviewWindow, flight: Option<Flight>) -> Result<(), String> {
     if let Some(flight) = flight {
         trace(window, "finish", || flight_trace(&flight));
         if near(position(window)?, flight.expected) {
@@ -398,10 +425,11 @@ pub fn show(
     };
     move_to(window, start)?;
     let started = Instant::now();
+    let generation = next_generation();
     trace(
         window,
         "show",
-        || serde_json::json!({"generation":format!("{started:?}"),"start":start,"destination":destination.position,"size":destination.size,"anchor":anchor}),
+        || serde_json::json!({"generation":generation.to_string(),"start":start,"destination":destination.position,"size":destination.size,"anchor":anchor}),
     );
     window
         .state::<Entrances>()
@@ -413,7 +441,7 @@ pub fn show(
             Flight {
                 destination,
                 expected: start,
-                started,
+                generation,
                 from_size: None,
                 motion: Motion {
                     shown_at: started,
@@ -425,20 +453,19 @@ pub fn show(
             },
         );
     if let Err(error) = crate::show_without_focus(window) {
-        let _ = finish(window);
+        let flight = with_current(window, generation, |entry| entry.remove())?;
+        let _ = finish_flight(window, flight);
         return Err(error);
     }
     // Start the minimum hold after native show has completed.
-    if let Some(flight) = window
-        .state::<Entrances>()
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .get_mut(window.label())
+    if with_current(window, generation, |mut entry| {
+        entry.get_mut().motion.shown_at = Instant::now();
+    })?
+    .is_none()
     {
-        flight.motion.shown_at = Instant::now();
+        return Ok(());
     }
-    run_frames(window, start, started);
+    run_frames(window, start, generation);
     Ok(())
 }
 
@@ -453,10 +480,11 @@ pub fn transition(window: &WebviewWindow, destination: Destination) -> Result<()
         .map_err(|e| e.to_string())?
         .to_logical::<f64>(scale);
     let started = Instant::now();
+    let generation = next_generation();
     trace(
         window,
         "transition",
-        || serde_json::json!({"generation":format!("{started:?}"),"start":start,"destination":destination.position,"size":destination.size}),
+        || serde_json::json!({"generation":generation.to_string(),"start":start,"destination":destination.position,"size":destination.size}),
     );
     window
         .state::<Entrances>()
@@ -468,7 +496,7 @@ pub fn transition(window: &WebviewWindow, destination: Destination) -> Result<()
             Flight {
                 destination,
                 expected: start,
-                started,
+                generation,
                 from_size: Some(size),
                 motion: Motion {
                     shown_at: started,
@@ -479,29 +507,33 @@ pub fn transition(window: &WebviewWindow, destination: Destination) -> Result<()
                 },
             },
         );
-    crate::sync_opacity(window.clone())?;
-    run_frames(window, start, started);
+    if let Err(error) = crate::sync_opacity(window.clone()) {
+        let _ = with_current(window, generation, |entry| entry.remove())?;
+        return Err(error);
+    }
+    run_frames(window, start, generation);
     Ok(())
 }
-fn run_frames(window: &WebviewWindow, start: Point, started: Instant) {
+fn run_frames(window: &WebviewWindow, start: Point, generation: u64) {
     let window = window.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(16));
         let frame = window.clone();
         let (tx, rx) = mpsc::sync_channel(1);
         let queued = window.run_on_main_thread(move || {
-            let result = tick(&frame, start, started);
+            let result = tick(&frame, start, generation);
             if let Err(error) = &result {
                 eprintln!("패널 등장 이동 실패: {error}");
-                let _ = finish(&frame);
+                let _ = with_current(&frame, generation, |entry| entry.remove());
             }
             let _ = tx.send(result.unwrap_or(false));
         });
         if queued.is_err() {
+            let _ = with_current(&window, generation, |entry| entry.remove());
             trace(
                 &window,
                 "queue-error",
-                || serde_json::json!({"generation":format!("{started:?}")}),
+                || serde_json::json!({"generation":generation.to_string()}),
             );
             break;
         }
@@ -509,7 +541,7 @@ fn run_frames(window: &WebviewWindow, start: Point, started: Instant) {
             trace(
                 &window,
                 "frame-wait-late",
-                || serde_json::json!({"generation":format!("{started:?}")}),
+                || serde_json::json!({"generation":generation.to_string()}),
             );
         }) {
             break;
@@ -530,20 +562,17 @@ fn await_frame(rx: &mpsc::Receiver<bool>, timeout: Duration, late: impl FnOnce()
         Err(mpsc::RecvTimeoutError::Disconnected) => false,
     }
 }
-fn tick(window: &WebviewWindow, start: Point, started: Instant) -> Result<bool, String> {
-    #[cfg(windows)]
-    crate::sizing::native_resize(window)?;
-    let state = window.state::<Entrances>();
-    let mut flights = state.0.lock().map_err(|e| e.to_string())?;
-    if flights
-        .get(window.label())
-        .is_none_or(|f| f.started != started)
-    {
+fn tick(window: &WebviewWindow, start: Point, generation: u64) -> Result<bool, String> {
+    let Some(mut flight) = with_current(window, generation, |entry| *entry.get())? else {
         return Ok(false);
+    };
+    #[cfg(windows)]
+    {
+        crate::sizing::native_resize(window)?;
+        if with_current(window, generation, |_| ())?.is_none() {
+            return Ok(false);
+        }
     }
-    // Own this generation outside the lock while updating the native window.
-    let mut flight = flights.remove(window.label()).unwrap();
-    drop(flights);
     let actual = position(window)?;
     if !near(actual, flight.expected) {
         trace(
@@ -551,7 +580,9 @@ fn tick(window: &WebviewWindow, start: Point, started: Instant) -> Result<bool, 
             "position-mismatch",
             || serde_json::json!({"flight":flight_trace(&flight),"actual":actual}),
         );
-        crate::sync_opacity(window.clone())?;
+        if with_current(window, generation, |entry| entry.remove())?.is_some() {
+            crate::sync_opacity(window.clone())?;
+        }
         return Ok(false);
     }
     let hidden = !window.is_visible().map_err(|e| e.to_string())?;
@@ -559,12 +590,10 @@ fn tick(window: &WebviewWindow, start: Point, started: Instant) -> Result<bool, 
         1.0
     } else {
         let Some(t) = flight.motion.progress(cursor(window)?, Instant::now()) else {
-            state
-                .0
-                .lock()
-                .map_err(|e| e.to_string())?
-                .insert(window.label().into(), flight);
-            return Ok(true);
+            return Ok(with_current(window, generation, |mut entry| {
+                entry.get_mut().motion = flight.motion;
+            })?
+            .is_some());
         };
         t
     };
@@ -584,6 +613,9 @@ fn tick(window: &WebviewWindow, start: Point, started: Instant) -> Result<bool, 
             size.height + (target.height - size.height) * ease,
         )
     });
+    if with_current(window, generation, |_| ())?.is_none() {
+        return Ok(false);
+    }
     geometry(window, next, size)?;
     trace(
         window,
@@ -603,15 +635,15 @@ fn tick(window: &WebviewWindow, start: Point, started: Instant) -> Result<bool, 
     }
     if t >= 1.0 {
         // Start the normal fade even if the pointer stops moving at arrival.
-        crate::sync_opacity(window.clone())?;
+        if with_current(window, generation, |entry| entry.remove())?.is_some() {
+            crate::sync_opacity(window.clone())?;
+        }
         return Ok(false);
     }
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(window.label().into(), flight);
-    Ok(true)
+    Ok(with_current(window, generation, |mut entry| {
+        *entry.get_mut() = flight;
+    })?
+    .is_some())
 }
 
 #[cfg(test)]

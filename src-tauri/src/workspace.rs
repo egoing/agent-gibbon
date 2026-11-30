@@ -56,7 +56,8 @@ fn find_window(app: &tauri::AppHandle, id: &str) -> Option<tauri::WebviewWindow>
     crate::web::managed_windows(app)
         .into_iter()
         .find_map(|(label, window)| {
-            (crate::layout::arrangement_id(&label) == Some(id)).then_some(window)
+            (crate::memo_host::MemoHost::from_label(&label).map(|host| host.id()) == Some(id))
+                .then_some(window)
         })
 }
 pub(crate) fn placement_ready(window: &tauri::WebviewWindow) {
@@ -459,14 +460,8 @@ fn move_window(
             f64::from(w) * width * desktop_unit / (1000.0 * scale),
             f64::from(h) * height * desktop_unit / (1000.0 * scale),
         );
-        let minimum = if window.label().starts_with("webview-") {
-            (240.0, 160.0)
-        } else if window.label().starts_with("terminal-") {
-            (2.0, 2.0)
-        } else {
-            (144.0, 32.0)
-        };
-        if logical.width < minimum.0 || logical.height < minimum.1 {
+        let minimum = crate::sizing::minimum(&window)?;
+        if logical.width < minimum.width || logical.height < minimum.height {
             return Err("대상 영역이 창의 최소 크기보다 작습니다".into());
         }
         logical.to_physical::<u32>(scale)
@@ -531,9 +526,11 @@ fn snapshots(
     let notes = crate::web::managed_windows(app)
         .into_iter()
         .filter_map(|(label, window)| {
-            let id = crate::memo_id_from_window(&label)
-                .or_else(|| label.strip_prefix("webview-"))
-                .or_else(|| crate::terminal::valid_id(&label).then_some(label.as_str()))?;
+            let host = crate::memo_host::MemoHost::from_label(&label)?;
+            if matches!(host, crate::memo_host::MemoHost::Terminal(id) if !crate::terminal::valid_id(id)) {
+                return None;
+            }
+            let id = host.id();
             if !window.is_visible().ok()? || window.is_minimized().ok()? {
                 return None;
             }

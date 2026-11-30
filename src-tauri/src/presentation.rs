@@ -75,19 +75,7 @@ pub fn tray_shortcut(raw: &str) -> String {
 fn tray_shortcut_for(raw: &str, mac: bool) -> String {
     // Availability belongs to diagnostics/CLI; the tray shows keys only.
     let keys = raw.split_whitespace().next().unwrap_or("");
-    keys.split('+')
-        .map(|key| {
-            let key = match key {
-                "Control" | "Ctrl" => "Ctrl",
-                "Option" | "Alt" if mac => "Opt",
-                "Command" | "Cmd" | "Super" | "Win" if mac => "⌘",
-                "Shift" => "⇧",
-                other => other,
-            };
-            key.to_owned()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    chord(keys, mac)
 }
 
 #[cfg(test)]
@@ -136,6 +124,10 @@ mod tests {
             "Ctrl Opt ⌘"
         );
         assert_eq!(tray_shortcut_for("Ctrl+Alt+Win", false), "Ctrl Alt Win");
+        assert_eq!(
+            tray_shortcut_for("Control+Option+Super 사용 중", false),
+            "Ctrl Alt Win"
+        );
         assert_eq!(
             tray_shortcut_for("Ctrl+Alt+Win 입력 감지 권한 필요 · 트레이로 실행", false),
             "Ctrl Alt Win"

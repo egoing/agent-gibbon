@@ -109,8 +109,8 @@ pub(crate) fn state(window: &WebviewWindow) -> Result<WindowState, String> {
     })
 }
 
-/// Non-mutating gate shared by the readiness notice and the final save.
-pub fn check(app: &AppHandle) -> Result<(), String> {
+/// Select snapshot targets from the same window inventory checked for unsafe sessions.
+fn checked_windows(app: &AppHandle) -> Result<Vec<WebviewWindow>, String> {
     if path(app).exists() {
         return Err("이전 업데이트의 창 복원을 먼저 완료해야 합니다".into());
     }
@@ -122,35 +122,33 @@ pub fn check(app: &AppHandle) -> Result<(), String> {
     if crate::capture::update_blocked(app) {
         return Err("화면 캡처나 영역 선택이 끝난 뒤 다시 설치하세요.".into());
     }
-    let mut count = 0;
-    for window in windows.values() {
+    let mut targets = Vec::new();
+    for window in windows.into_values() {
         if !permitted_label(window.label()) {
             continue;
         }
-        count += 1;
-        if crate::sizing::folded(window) || crate::sizing::pending(window) {
+        if crate::sizing::folded(&window) || crate::sizing::pending(&window) {
             return Err("접힌 메모를 펼치고 진행 중인 크기 조정을 마친 뒤 다시 설치하세요.".into());
         }
+        targets.push(window);
     }
-    if count > MAX_WINDOWS {
+    if targets.len() > MAX_WINDOWS {
         return Err("열린 창이 너무 많아 업데이트를 보류했습니다.".into());
     }
-    Ok(())
+    Ok(targets)
+}
+
+pub fn check(app: &AppHandle) -> Result<(), String> {
+    checked_windows(app).map(|_| ())
 }
 
 /// Persist note contents and their current physical window presentation.
 /// Terminal windows are conservatively blocked until their welcome state can
 /// be restored without opening/focusing them.
 pub fn save(app: &AppHandle) -> Result<(), String> {
-    check(app)?;
-    let windows = crate::web::managed_windows(app);
-
-    let mut snapshot_windows = Vec::new();
-    for window in windows.values() {
-        let label = window.label();
-        if !permitted_label(label) {
-            continue;
-        }
+    let windows = checked_windows(app)?;
+    let mut snapshot_windows = Vec::with_capacity(windows.len());
+    for window in &windows {
         snapshot_windows.push(state(window)?);
     }
 

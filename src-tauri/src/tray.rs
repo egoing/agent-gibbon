@@ -12,6 +12,9 @@ use tauri::{
 };
 
 mod appearance;
+mod capture_actions;
+
+use capture_actions::{capture_action, CAPTURE_ACTIONS};
 
 type TrayMenu = std::sync::Mutex<Option<Menu<tauri::Wry>>>;
 
@@ -142,20 +145,15 @@ fn menu(app: &tauri::AppHandle) -> Result<Menu<tauri::Wry>, String> {
         .map_err(|e| e.to_string())?;
     }
     append_action(app, &menu, "open-manager", tr("메모 관리").into())?;
-    for (id, title, shortcut) in [
-        ("capture-image", "이미지 캡처", "Ctrl+Shift+1"),
-        ("capture-text", "텍스트", "Ctrl+Shift+2"),
-        ("capture-terminal", "터미널", "Ctrl+Shift+3"),
-        ("capture-web", "웹 브라우저", "Ctrl+Shift+4"),
-    ] {
+    for action in CAPTURE_ACTIONS {
         append_action(
             app,
             &menu,
-            id,
+            action.id,
             format!(
                 "{}\t{}",
-                tr(title),
-                crate::presentation::tray_shortcut(shortcut)
+                tr(action.title),
+                crate::presentation::tray_shortcut(action.shortcut)
             ),
         )?;
     }
@@ -223,13 +221,9 @@ fn menu(app: &tauri::AppHandle) -> Result<Menu<tauri::Wry>, String> {
 fn action_icon(id: &str) -> Option<&'static [u8]> {
     Some(match id {
         "open-manager" => include_bytes!("../icons/tabler/layout-grid.png"),
-        "capture-image" => include_bytes!("../icons/tabler/crop.png"),
-        "capture-text" => include_bytes!("../icons/tabler/file-text.png"),
-        "capture-terminal" => include_bytes!("../icons/tabler/terminal-2.png"),
-        "capture-web" => include_bytes!("../icons/tabler/browser.png"),
         "stash-toggle" => include_bytes!("../icons/tabler/eye-off.png"),
         "quit-app" => include_bytes!("../icons/tabler/logout.png"),
-        _ => return None,
+        _ => return capture_action(id).map(|action| action.icon()),
     })
 }
 
@@ -436,14 +430,8 @@ fn template_icons(app: &tauri::AppHandle, menu: &Menu<tauri::Wry>) -> Result<(),
             .map_err(|e| e.to_string())?
             .iter()
             .map(|item| {
-                matches!(
-                    item.id().as_ref(),
-                    "capture-image"
-                        | "capture-text"
-                        | "capture-terminal"
-                        | "capture-web"
-                        | "stash-toggle"
-                )
+                let id = item.id().as_ref();
+                id == "stash-toggle" || capture_action(id).is_some()
             })
             .collect::<Vec<_>>();
         let app_handle = app.clone();
@@ -589,17 +577,8 @@ pub fn install(app: &tauri::AppHandle) -> Result<(), String> {
             } else if event.id.as_ref() == "stash-toggle" {
                 crate::stash::trigger(app);
                 Ok(())
-            } else if event.id.as_ref() == "capture-image" {
-                crate::capture::trigger(app, crate::capture::SelectionMode::Image);
-                Ok(())
-            } else if event.id.as_ref() == "capture-text" {
-                crate::capture::trigger(app, crate::capture::SelectionMode::Text);
-                Ok(())
-            } else if event.id.as_ref() == "capture-web" {
-                crate::capture::trigger(app, crate::capture::SelectionMode::Web);
-                Ok(())
-            } else if event.id.as_ref() == "capture-terminal" {
-                crate::capture::trigger(app, crate::capture::SelectionMode::Terminal);
+            } else if let Some(action) = capture_action(event.id.as_ref()) {
+                crate::capture::trigger(app, action.mode);
                 Ok(())
             } else if let Some(id) = event.id.as_ref().strip_prefix("agent:") {
                 crate::terminal::open(app, id)
@@ -645,15 +624,10 @@ mod tests {
     use super::*;
     #[test]
     fn windows_action_icons_are_nonempty_transparent_outline_assets() {
-        for id in [
-            "open-manager",
-            "capture-image",
-            "capture-text",
-            "capture-terminal",
-            "capture-web",
-            "stash-toggle",
-            "quit-app",
-        ] {
+        for id in ["open-manager", "stash-toggle", "quit-app"]
+            .into_iter()
+            .chain(CAPTURE_ACTIONS.iter().map(|action| action.id))
+        {
             let image = tauri::image::Image::from_bytes(action_icon(id).unwrap()).unwrap();
             assert_eq!((image.width(), image.height()), (18, 18));
             assert!(image

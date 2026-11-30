@@ -40,18 +40,13 @@ fn valid(color: &str) -> bool {
         && color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
 }
 pub fn write(root: &Path, id: &str, color: &str) -> Result<(), String> {
-    use std::io::Write;
     if !valid(color) {
         return Err("색상은 #RRGGBB 형식이어야 합니다".into());
     }
     let path = path(root, id)?;
     let dir = path.parent().unwrap();
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    file.write_all(&serde_json::to_vec(&color.to_ascii_lowercase()).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    file.persist(path).map_err(|e| e.to_string())?;
-    Ok(())
+    crate::storage::replace_json(&path, &color.to_ascii_lowercase())
 }
 pub fn create(root: &Path, id: &str) -> Result<(), String> {
     if !path(root, id)?.exists() {

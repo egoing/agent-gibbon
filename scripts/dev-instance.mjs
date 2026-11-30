@@ -16,12 +16,13 @@ export function devInstance(root) {
   const common = spawnSync('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
   // Linked worktrees share this directory; independent repositories do not.
   // Source archives without Git retain the ordinary local Cargo layout.
+  const target = join(root, 'src-tauri/target');
   const defaultBuildDir = common.status === 0
     ? join(realpathSync(common.stdout.trim()), 'jajan', 'build-cache')
-    : join(root, 'src-tauri/target');
+    : target;
   const buildDir = resolve(root, process.env.CARGO_BUILD_BUILD_DIR || defaultBuildDir);
-  return { root, id, name, buildDir, target: join(root, 'src-tauri/target'),
-    binary: join(root, `src-tauri/target/debug/jajan${process.platform === 'win32' ? '.exe' : ''}`) };
+  return { root, id, name, buildDir, target,
+    binary: join(target, 'debug', `jajan${process.platform === 'win32' ? '.exe' : ''}`) };
 }
 export function buildEnvironment(instance, inherited = process.env) {
   return { ...inherited, CARGO_TARGET_DIR: instance.target,

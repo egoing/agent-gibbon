@@ -1,4 +1,5 @@
 //! Local-restorable web windows. Trusted Welcome and remote pages use disjoint labels.
+use crate::sizing::WEB_MINIMUM;
 use crate::{
     capture::ImageNote,
     model::{Action, Request},
@@ -210,6 +211,10 @@ pub fn inspect(app: &tauri::AppHandle, id: &str) -> Result<Value, String> {
     if r.session.closing() {
         return Err("웹 창 종료 중입니다".into());
     }
+    inspect_record(app, id, &r)
+}
+
+fn inspect_record(app: &tauri::AppHandle, id: &str, r: &Record) -> Result<Value, String> {
     let w = r.host.clone();
     let content = app.get_webview(&format!("webpage-{id}"));
     let current_url = current_webview_url(content.as_ref().unwrap_or(w.as_ref()), &r.session);
@@ -219,16 +224,27 @@ pub fn inspect(app: &tauri::AppHandle, id: &str) -> Result<Value, String> {
     )
 }
 pub fn entries(app: &tauri::AppHandle) -> Result<Vec<Value>, String> {
-    let ids: Vec<_> = app
-        .state::<Windows>()
-        .0
-        .lock()
-        .map_err(err)?
-        .iter()
-        .filter(|(_, r)| !r.session.closing())
-        .map(|(id, _)| id.clone())
-        .collect();
-    ids.iter().map(|id| inspect(app, id)).collect()
+    session_rows(app, |id, record| inspect_record(app, id, record))
+}
+
+// Holding the registry lock across native window queries can block destruction.
+// Keep each session with its row even if its public ID is reused during the query.
+fn session_rows(
+    app: &tauri::AppHandle,
+    read_row: impl Fn(&str, &Record) -> Result<Value, String>,
+) -> Result<Vec<Value>, String> {
+    let records = app.state::<Windows>().0.lock().map_err(err)?.clone();
+    let mut rows = Vec::with_capacity(records.len());
+    for (id, record) in records {
+        if record.session.closing() {
+            continue;
+        }
+        let row = read_row(&id, &record);
+        if !record.session.closing() {
+            rows.push(row?);
+        }
+    }
+    Ok(rows)
 }
 #[cfg(target_os = "macos")]
 pub(crate) fn dock_windows(app: &tauri::AppHandle) -> Vec<(WebviewWindow, String)> {
@@ -260,24 +276,14 @@ pub(crate) fn host_title(id: &str) -> String {
 // Poll only registered hosts. CLI inspect also queries the remote view, reads
 // color storage and measures geometry, none of which the manager needs.
 pub(crate) fn manager_entries(app: &tauri::AppHandle) -> Result<Vec<Value>, String> {
-    let records = app.state::<Windows>().0.lock().map_err(err)?.clone();
-    let mut rows = Vec::with_capacity(records.len());
-    for (id, record) in records {
-        if record.session.closing() {
-            continue;
-        }
-        let visible = crate::manager::window_visible(&record.host);
-        // A retiring native host must not make every other row unavailable.
-        if record.session.closing() {
-            continue;
-        }
-        rows.push(json!({
+    session_rows(app, |id, record| {
+        let visible = crate::manager::window_visible(&record.host)?;
+        Ok(json!({
             "id":id, "kind":"web", "session":record.session.generation.to_string(),
-            "sourceTitle":host_title(&id), "title":record.url.as_deref().unwrap_or_else(|| crate::language::tr("웹 시작")),
-            "visible":visible?
-        }));
-    }
-    Ok(rows)
+            "sourceTitle":host_title(id), "title":record.url.as_deref().unwrap_or_else(|| crate::language::tr("웹 시작")),
+            "visible":visible
+        }))
+    })
 }
 
 pub(crate) fn set_manager_visibility(
@@ -460,7 +466,7 @@ pub fn create_region(app: &tauri::AppHandle, bounds: ImageNote) -> Result<(), St
     crate::memo_color::create(&app.state::<crate::storage::Store>().0, &id)?;
     crate::first_frame::creating(
         app,
-        &format!("webview-{id}"),
+        &crate::memo_host::MemoHost::Web(&id).label(),
         crate::first_frame::Presentation::Web,
         || {
             create_presented(app, Some(bounds), Some(&id), None, false)?;
@@ -498,7 +504,7 @@ pub(crate) fn create_presented(
         crate::memo_color::create(&app.state::<crate::storage::Store>().0, &id)?;
     }
     let remote = parsed.is_some();
-    let label = format!("webview-{id}");
+    let label = crate::memo_host::MemoHost::Web(&id).label();
     let old = if contains(app, &id) {
         Some(record(app, &id)?)
     } else {
@@ -547,7 +553,7 @@ pub(crate) fn create_presented(
                 .accept_first_mouse(crate::memo_window_config(app).accept_first_mouse)
                 .title(host_title(&id))
                 .inner_size(600.0, 400.0)
-                .min_inner_size(240.0, 160.0)
+                .min_inner_size(WEB_MINIMUM.width, WEB_MINIMUM.height)
                 .always_on_top(true)
                 .decorations(false)
                 .resizable(true)
@@ -576,8 +582,8 @@ pub(crate) fn create_presented(
                 .map_err(err)?;
             window
                 .set_size(tauri::LogicalSize::new(
-                    b.width.max(240.0),
-                    b.height.max(160.0),
+                    b.width.max(WEB_MINIMUM.width),
+                    b.height.max(WEB_MINIMUM.height),
                 ))
                 .map_err(err)?;
             #[cfg(not(windows))]
@@ -776,19 +782,27 @@ pub async fn web_run(window: tauri::Webview, url: String) -> Result<Value, Strin
     let expected = r.session;
     let id = id.to_owned();
     let app = window.app_handle().clone();
-    // Native window construction/order/focus must run on the main thread.
-    // The asynchronous command avoids WebView2's synchronous IPC deadlock.
+    on_web_main_thread(app, move |handle| {
+        let r = record(handle, &id)?;
+        if !Arc::ptr_eq(&r.session, &expected) || r.session.closing() || r.url.is_some() {
+            return Err("웹 시작 화면이 종료되었습니다".into());
+        }
+        create(handle, None, Some(&id), Some(&url))
+    })
+    .await
+}
+
+// Serialize toolbar lifecycle changes with native close, manager actions and
+// the final exit checkpoint, after WebView2's synchronous IPC has returned.
+async fn on_web_main_thread<T: Send + 'static>(
+    app: tauri::AppHandle,
+    action: impl FnOnce(&tauri::AppHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let (tx, rx) = std::sync::mpsc::channel();
         let handle = app.clone();
         app.run_on_main_thread(move || {
-            let result = record(&handle, &id).and_then(|r| {
-                if !Arc::ptr_eq(&r.session, &expected) || r.session.closing() || r.url.is_some() {
-                    return Err("웹 시작 화면이 종료되었습니다".into());
-                }
-                create(&handle, None, Some(&id), Some(&url))
-            });
-            let _ = tx.send(result);
+            let _ = tx.send(action(&handle));
         })
         .map_err(err)?;
         rx.recv().map_err(err)?
@@ -914,7 +928,19 @@ pub async fn web_chrome(
             inspect(window.app_handle(), id)
         }
         "close" => {
-            end_session(id, &r)?;
+            let expected = r.session;
+            let id = id.to_owned();
+            on_web_main_thread(view.app_handle().clone(), move |handle| {
+                if expected.closing() {
+                    return Ok(());
+                }
+                let r = record(handle, &id)?;
+                if !Arc::ptr_eq(&r.session, &expected) {
+                    return Err("웹 세션이 변경되었습니다".into());
+                }
+                end_session(&id, &r)
+            })
+            .await?;
             Ok(json!({"ok":true}))
         }
         _ => Err("Unknown web toolbar action".into()),
@@ -938,7 +964,7 @@ mod tests {
     #[test]
     fn closing_one_host_waits_for_destroy_and_isolates_reused_ids() {
         let make_record = |id: &str| Record {
-            label: format!("webview-{id}"),
+            label: crate::memo_host::MemoHost::Web(id).label(),
             session: Arc::default(),
             host: (),
             url: None,

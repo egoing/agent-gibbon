@@ -269,7 +269,7 @@ fn owned_pty_drains_output_before_retiring_its_generation() {
                 thread::sleep(Duration::from_millis(10));
             }
             assert!(matches!(
-                state.sessions.lock().unwrap().get(id),
+                state.registry.lock().unwrap().slots.get(id),
                 Some(Slot::Running { .. })
             ));
         }
@@ -282,10 +282,10 @@ fn owned_pty_drains_output_before_retiring_its_generation() {
             assert!(fixture.bytes.load(Ordering::Relaxed) >= 32 * 8192);
         }
         assert!(
-            matches!(state.sessions.lock().unwrap().get(id), Some(Slot::Exited {status,..}) if status.exit_code()==code && status.signal().is_some()==(mode=="signal"))
+            matches!(state.registry.lock().unwrap().slots.get(id), Some(Slot::Exited {status,..}) if status.exit_code()==code && status.signal().is_some()==(mode=="signal"))
         );
         assert!(Start::reserve(&state, id).is_err());
-        state.sessions.lock().unwrap().remove(id);
+        state.registry.lock().unwrap().slots.remove(id);
         let _next = Start::reserve(&state, id).unwrap();
         assert!(!state.mark_exited(
             id,
@@ -349,7 +349,7 @@ fn quit_reclaims_confirmed_jobs_in_separate_groups_and_preserves_sentinel() {
                 "natural retirement signalled a live job"
             );
             assert!(
-                matches!(state.sessions.lock().unwrap().get("terminal-1"), Some(Slot::Exited {jobs, ..}) if jobs.may_have_jobs())
+                matches!(state.registry.lock().unwrap().slots.get("terminal-1"), Some(Slot::Exited {jobs, ..}) if jobs.may_have_jobs())
             );
         }
         let state2 = state.clone();
@@ -419,11 +419,12 @@ fn repeated_owned_sessions_release_handles_and_workers() {
         .iter()
         .all(|s| s.0 == samples[0].0 && s.1 == samples[0].1));
     assert!(samples[3].2 <= samples[0].2 + 4 * 1024 * 1024);
-    assert_eq!(state.sessions.lock().unwrap().len(), 48);
+    assert_eq!(state.registry.lock().unwrap().slots.len(), 48);
     assert!(state
-        .sessions
+        .registry
         .lock()
         .unwrap()
+        .slots
         .values()
         .all(|s| matches!(s, Slot::Exited {status, ..} if status.exit_code()==23)));
 }
@@ -438,9 +439,10 @@ fn shutdown_budget_is_shared_and_writer_cannot_hide_owned_children() {
         pids.push(f.pid);
     }
     let locked = state
-        .sessions
+        .registry
         .lock()
         .unwrap()
+        .slots
         .get("terminal-0")
         .and_then(running)
         .unwrap();
@@ -505,9 +507,10 @@ fn a_full_pty_input_queue_does_not_block_shutdown() {
     let f = fixture(&state, dir.path(), "terminal-1", "no-input", true);
     wait_for(|| dir.path().join("ready").exists());
     let session = state
-        .sessions
+        .registry
         .lock()
         .unwrap()
+        .slots
         .get("terminal-1")
         .and_then(running)
         .unwrap();
@@ -592,10 +595,10 @@ fn update_stays_blocked_after_close_until_the_reaper_finishes() {
     };
     start.finish(session).unwrap();
     drop(start);
-    let slot = state.sessions.lock().unwrap().remove("terminal-1");
+    let slot = state.registry.lock().unwrap().slots.remove("terminal-1");
     drop(slot);
     killing.recv_timeout(Duration::from_secs(1)).unwrap();
-    assert!(state.sessions.lock().unwrap().is_empty());
+    assert!(state.registry.lock().unwrap().slots.is_empty());
     assert!(state.update_blocked().unwrap());
     release.send(()).unwrap();
     reaper.join().unwrap();
@@ -643,9 +646,10 @@ fn final_snapshots_outlive_the_pty_budget_and_preserve_a_concurrent_metadata_edi
     let session = fixture(&state, &root, live, "wait", true);
     let blocked = fixture(&state, &root, locked, "wait", true);
     let blocked_session = state
-        .sessions
+        .registry
         .lock()
         .unwrap()
+        .slots
         .get(locked)
         .and_then(running)
         .unwrap();
@@ -748,7 +752,7 @@ fn old_reader_and_retirement_cannot_modify_reused_id_after_a_slow_write() {
                 .is_err());
         }
     });
-    state.sessions.lock().unwrap().remove(id);
+    state.registry.lock().unwrap().slots.remove(id);
     let next = Start::reserve(&state, id).unwrap();
     release.send(()).unwrap();
     state
@@ -796,9 +800,10 @@ fn explicit_close_stalled_storage(before_lock: bool, locked_writer: bool) {
     state.records.insert(&root, metadata_record(id)).unwrap();
     let f = fixture(&state, &root, id, "wait", true);
     let running_session = state
-        .sessions
+        .registry
         .lock()
         .unwrap()
+        .slots
         .get(id)
         .and_then(running)
         .unwrap();
@@ -838,7 +843,7 @@ fn explicit_close_stalled_storage(before_lock: bool, locked_writer: bool) {
         thread::sleep(Duration::from_millis(5));
     }
     let before_quit = already_reaped(f.pid);
-    let registry_present = state.sessions.lock().unwrap().contains_key(id);
+    let registry_present = state.registry.lock().unwrap().slots.contains_key(id);
     assert!(Start::reserve(&state, id).is_err());
     let late_state = state.clone();
     let late_root = root.clone();
@@ -931,7 +936,7 @@ fn explicit_close_reaps_before_the_common_journal_write_completes() {
     });
     writing.recv_timeout(Duration::from_secs(2)).unwrap();
     assert!(state.close_saves.active());
-    assert!(!state.sessions.lock().unwrap().contains_key(id));
+    assert!(!state.registry.lock().unwrap().slots.contains_key(id));
     assert!(Start::reserve(&state, id).is_err());
     let deadline = Instant::now() + Duration::from_millis(750);
     while !already_reaped(f.pid) && Instant::now() < deadline {

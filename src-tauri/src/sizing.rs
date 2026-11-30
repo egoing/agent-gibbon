@@ -1,7 +1,13 @@
+use crate::memo_host::MemoHost;
 use std::{collections::BTreeMap, sync::Mutex};
 use tauri::{Emitter, LogicalSize, Manager, State, WebviewWindow};
 
 pub const TOOLBAR_ROW_HEIGHT: f64 = include!(concat!(env!("OUT_DIR"), "/toolbar_height.rs"));
+
+pub(crate) const WEB_MINIMUM: LogicalSize<f64> = LogicalSize::new(240.0, 160.0);
+// Region capture and terminal creation permit even a two-pixel selection.
+pub(crate) const REGION_MINIMUM: LogicalSize<f64> = LogicalSize::new(2.0, 2.0);
+const FOLDED_HEIGHT: f64 = 24.0;
 
 // Logical pixels, shared by natural-content measurement and editor entry.
 pub const AUTO_HEIGHT_MAX: f64 = 420.0;
@@ -20,10 +26,7 @@ fn editor_frame(y: i32, height: u32, scale: f64, top: i32, work_height: u32) -> 
 
 #[tauri::command]
 pub fn enter_note_editor(window: WebviewWindow, revision: u64) -> Result<(), String> {
-    if window.label() != "main" && !window.label().starts_with("note-") {
-        return Err("텍스트 메모에서만 편집할 수 있습니다".into());
-    }
-    let id = window.label().strip_prefix("note-").unwrap_or("main");
+    let id = MemoHost::note_id(window.label()).ok_or("텍스트 메모에서만 편집할 수 있습니다")?;
     let notes = window.state::<crate::AppNotes>();
     let editable = notes
         .lock()
@@ -75,6 +78,38 @@ struct SizeState {
 }
 #[derive(Default)]
 pub struct Sizes(Mutex<BTreeMap<String, SizeState>>);
+
+impl SizeState {
+    fn minimum(&self, window: &WebviewWindow, folded: bool) -> Result<LogicalSize<f64>, String> {
+        let host = MemoHost::from_label(window.label()).ok_or("메모 창을 찾을 수 없습니다")?;
+        let config = crate::memo_window_config(window.app_handle());
+        let text_width = config.min_width.unwrap_or_default();
+        if folded {
+            let width = if self.image_size.is_some() {
+                REGION_MINIMUM.width
+            } else {
+                text_width
+            };
+            return Ok(LogicalSize::new(width, FOLDED_HEIGHT));
+        }
+        Ok(match host {
+            MemoHost::Web(_) => WEB_MINIMUM,
+            MemoHost::Terminal(_) => REGION_MINIMUM,
+            MemoHost::Note(_) if self.image_size.is_some() => REGION_MINIMUM,
+            MemoHost::Note(_) => {
+                LogicalSize::new(text_width, config.min_height.unwrap_or_default())
+            }
+        })
+    }
+}
+
+pub(crate) fn minimum(window: &WebviewWindow) -> Result<LogicalSize<f64>, String> {
+    let sizes = window.state::<Sizes>();
+    let states = sizes.0.lock().map_err(|e| e.to_string())?;
+    let default = SizeState::default();
+    let state = states.get(window.label()).unwrap_or(&default);
+    state.minimum(window, state.expanded.is_some())
+}
 
 pub fn set_image_toolbar_below(window: &WebviewWindow, below: bool) -> Result<(), String> {
     window
@@ -456,7 +491,7 @@ pub fn fit_note(
     if !width.is_finite() || !height.is_finite() {
         return Err("유효하지 않은 패널 크기입니다".into());
     }
-    let id = window.label().strip_prefix("note-").unwrap_or("main");
+    let id = crate::memo_host::MemoHost::note_id(window.label()).ok_or("메모 창이 아닙니다")?;
     if window
         .state::<crate::AppNotes>()
         .lock()
@@ -528,16 +563,10 @@ fn toggle(window: &WebviewWindow, state: &mut SizeState) -> Result<(), String> {
     crate::entrance::cancel(window)?;
     crate::layout::mark(window, true);
     if let Some(size) = state.expanded {
-        window.set_size(size).map_err(|e| e.to_string())?;
         window
-            .set_min_size(Some(if state.image_size.is_some() {
-                LogicalSize::new(2.0, 2.0)
-            } else if window.label().starts_with("webview-") {
-                LogicalSize::new(240.0, 160.0)
-            } else {
-                LogicalSize::new(144.0, 32.0)
-            }))
+            .set_min_size(Some(state.minimum(window, false)?))
             .map_err(|e| e.to_string())?;
+        window.set_size(size).map_err(|e| e.to_string())?;
         set_image_ratio(
             window,
             if state.work_area_restore.is_some() {
@@ -554,17 +583,10 @@ fn toggle(window: &WebviewWindow, state: &mut SizeState) -> Result<(), String> {
             .to_logical::<f64>(window.scale_factor().map_err(|e| e.to_string())?);
         set_image_ratio(window, None)?;
         window
-            .set_min_size(Some(LogicalSize::new(
-                if state.image_size.is_some() {
-                    2.0
-                } else {
-                    144.0
-                },
-                24.0,
-            )))
+            .set_min_size(Some(state.minimum(window, true)?))
             .map_err(|e| e.to_string())?;
         window
-            .set_size(LogicalSize::new(size.width, 24.0))
+            .set_size(LogicalSize::new(size.width, FOLDED_HEIGHT))
             .map_err(|e| e.to_string())?;
         state.expanded = Some(size);
     }
@@ -573,7 +595,7 @@ fn toggle(window: &WebviewWindow, state: &mut SizeState) -> Result<(), String> {
 
 #[tauri::command]
 pub fn toggle_fold(window: WebviewWindow, sizes: State<Sizes>) -> Result<bool, String> {
-    if crate::stash::owns(&window) {
+    if !fold_contact_enabled(window.label()) || crate::stash::owns(&window) {
         return Ok(folded(&window));
     }
     let mut states = sizes.0.lock().map_err(|e| e.to_string())?;
@@ -652,7 +674,7 @@ fn control_only_macos(flags: objc2_app_kit::NSEventModifierFlags) -> bool {
 }
 
 fn fold_contact_enabled(label: &str) -> bool {
-    label != crate::updater::NOTICE_LABEL
+    MemoHost::from_label(label).is_some()
 }
 
 // Convert non-macOS physical values together so the folded margin stays 4 DIP.
@@ -722,10 +744,7 @@ pub fn install_contact_monitor(app: &tauri::AppHandle) {
             return;
         }
         for window in crate::web::managed_windows(app).into_values() {
-            if window.label() == crate::manager::LABEL
-                || !fold_contact_enabled(window.label())
-                || window.label().starts_with("agent-")
-            {
+            if !fold_contact_enabled(window.label()) {
                 continue;
             }
             if let Err(error) = poll_fold(window.clone(), window.state::<Sizes>()) {

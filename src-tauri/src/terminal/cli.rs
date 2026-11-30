@@ -225,9 +225,13 @@ fn run_request(
         )
     };
     let terminals = app.state::<Terminals>();
-    let sessions = terminals.sessions.lock().map_err(err)?;
-    let mut active = match sessions.get(&execution.terminal) {
-        Some(Slot::Running { session, .. }) => Some(session.lock().map_err(err)?),
+    let registry = terminals.request_registry(&execution.terminal)?;
+    let mut active = match registry.slots.get(&execution.terminal) {
+        Some(Slot::Running { session, .. }) => Some(
+            session
+                .try_lock()
+                .map_err(|_| "터미널 세션이 사용 중입니다")?,
+        ),
         Some(_) => return Err("터미널이 시작 중이거나 종료되었습니다".into()),
         None => None,
     };

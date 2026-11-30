@@ -52,6 +52,11 @@ pub struct Screen {
     scale: f64,
 }
 impl Screen {
+    // Frame uses desktop points on macOS and physical pixels elsewhere.
+    fn desktop_units_per_logical_point(&self) -> f64 {
+        self.scale / physical_pixels_per_desktop_unit(self.scale)
+    }
+
     fn valid(&self) -> bool {
         self.bounds.valid()
             && self.work.valid()
@@ -202,16 +207,13 @@ impl Runtime {
 pub struct State(Mutex<Runtime>);
 
 fn supported(label: &str) -> bool {
-    (label == "main"
-        || ["note-", "terminal-", "webview-"]
-            .iter()
-            .any(|p| label.starts_with(p)))
+    crate::memo_host::MemoHost::from_label(label).is_some()
         && label.len() <= 140
         && label
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
-fn unit(scale: f64) -> f64 {
+fn physical_pixels_per_desktop_unit(scale: f64) -> f64 {
     if cfg!(target_os = "macos") {
         scale
     } else {
@@ -219,7 +221,7 @@ fn unit(scale: f64) -> f64 {
     }
 }
 fn frame(p: tauri::PhysicalPosition<i32>, s: tauri::PhysicalSize<u32>, scale: f64) -> Frame {
-    let u = unit(scale);
+    let u = physical_pixels_per_desktop_unit(scale);
     Frame {
         x: (f64::from(p.x) / u).round() as i64,
         y: (f64::from(p.y) / u).round() as i64,
@@ -380,7 +382,7 @@ fn presentation(r: &mut Record, actual: Frame, folded: bool) {
 fn return_expanded(w: &WebviewWindow, r: &Record) {
     if let Some(h) = &r.home {
         if let Some(height) = h.unfolded_height {
-            let factor = unit(h.screen.scale) / h.screen.scale;
+            let factor = 1.0 / h.screen.desktop_units_per_logical_point();
             crate::sizing::recover_expanded(
                 w,
                 tauri::LogicalSize::new(h.frame.width as f64 * factor, height as f64 * factor),
@@ -390,7 +392,7 @@ fn return_expanded(w: &WebviewWindow, r: &Record) {
 }
 fn resized(rect: Frame, from: &Screen, to: &Screen) -> Frame {
     // Preserve logical size while Windows changes the native DPI of a window.
-    let ratio = (to.scale / unit(to.scale)) / (from.scale / unit(from.scale));
+    let ratio = to.desktop_units_per_logical_point() / from.desktop_units_per_logical_point();
     Frame {
         width: (rect.width as f64 * ratio).round().max(1.) as i64,
         height: (rect.height as f64 * ratio).round().max(1.) as i64,
@@ -594,7 +596,7 @@ fn mouse_held() -> bool {
 }
 
 fn apply(w: &WebviewWindow, r: Frame, screen: &Screen) -> Result<Frame, String> {
-    let u = unit(screen.scale);
+    let u = physical_pixels_per_desktop_unit(screen.scale);
     let p = tauri::PhysicalPosition::new(
         (r.x as f64 * u).round() as i32,
         (r.y as f64 * u).round() as i32,
@@ -606,16 +608,7 @@ fn apply(w: &WebviewWindow, r: Frame, screen: &Screen) -> Result<Frame, String> 
     // Temporarily permit a small work area without changing the normal minimum
     // contract. Fold's expanded size and native image constraint remain intact.
     let scale = screen.scale;
-    let (mw, mh) = if crate::sizing::image_size(w).is_some() {
-        (2., 2.)
-    } else if crate::sizing::folded(w) {
-        (144., 24.)
-    } else if w.label().starts_with("webview-") {
-        (240., 160.)
-    } else {
-        (144., 32.)
-    };
-    let min = tauri::LogicalSize::new(mw, mh).to_physical::<u32>(scale);
+    let min = crate::sizing::minimum(w)?.to_physical::<u32>(scale);
     w.set_min_size(None::<tauri::PhysicalSize<u32>>)
         .map_err(|e| e.to_string())?;
     let result = (|| {
@@ -757,7 +750,7 @@ pub fn tick(app: &tauri::AppHandle) -> Result<(), String> {
             s.crowded = true;
         }
         if visible && dest.inside(screen.work) {
-            let chrome = (30. * screen.scale / unit(screen.scale)).ceil() as i64;
+            let chrome = (30.0 * screen.desktop_units_per_logical_point()).ceil() as i64;
             let (r, crowded) = distribute(dest, screen.work, &obstacles, chrome);
             dest = r;
             s.crowded |= crowded;

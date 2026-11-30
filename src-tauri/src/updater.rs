@@ -1,6 +1,6 @@
 //! Downloading never grants permission to exit. Native activity reservations and
 //! an acknowledgement from every WebView precede the final installation gate.
-use crate::update_policy::Safety;
+use crate::update_policy::{InstallRequest, Safety};
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{Arc, Mutex},
@@ -223,7 +223,7 @@ pub async fn updater_check(window: tauri::WebviewWindow) -> Result<Status, Strin
 pub async fn updater_install(window: tauri::WebviewWindow) -> Result<Status, String> {
     manager(&window)?;
     let app = window.app_handle().clone();
-    tauri::async_runtime::spawn_blocking(move || install(&app, false))
+    tauri::async_runtime::spawn_blocking(move || install(&app, InstallRequest::User))
         .await
         .map_err(err)??;
     status(window.app_handle())
@@ -240,7 +240,7 @@ pub async fn updater_test_install(window: tauri::WebviewWindow) -> Result<Status
     manager(&window)?;
     verification_event(window.app_handle(), "test-install-request", None, None);
     let app = window.app_handle().clone();
-    tauri::async_runtime::spawn_blocking(move || install_with_policy(&app, false, true))
+    tauri::async_runtime::spawn_blocking(move || install(&app, InstallRequest::DeveloperTest))
         .await
         .map_err(err)??;
     status(window.app_handle())
@@ -275,7 +275,7 @@ pub async fn updater_test_roundtrip(
     check_for_trial(app.clone(), true, true, Some(target.clone())).await?;
     let prepared = status(&app)?;
     if prepared.phase == "ready" && prepared.version.as_deref() == Some(&target) {
-        tauri::async_runtime::spawn_blocking(move || install_with_policy(&app, false, true))
+        tauri::async_runtime::spawn_blocking(move || install(&app, InstallRequest::DeveloperTest))
             .await
             .map_err(err)??;
     }
@@ -308,7 +308,7 @@ pub fn updater_notice_ready(window: WebviewWindow) -> Result<(), String> {
 pub async fn updater_notice_install(window: WebviewWindow) -> Result<Status, String> {
     notice_window(&window)?;
     let app = window.app_handle().clone();
-    tauri::async_runtime::spawn_blocking(move || install(&app, false))
+    tauri::async_runtime::spawn_blocking(move || install(&app, InstallRequest::User))
         .await
         .map_err(err)??;
     status(window.app_handle())
@@ -731,7 +731,7 @@ fn evaluate_ready_later(app: &tauri::AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        evaluate_ready(&app, true);
+        evaluate_ready(&app);
     });
 }
 
@@ -748,7 +748,7 @@ fn preflight_reason(app: &tauri::AppHandle) -> Option<String> {
     crate::update_restore::check(app).err()
 }
 
-fn evaluate_ready(app: &tauri::AppHandle, try_automatic_install: bool) {
+fn evaluate_ready(app: &tauri::AppHandle) {
     if !enabled() || crate::privacy::onboarding_required(app) {
         return;
     }
@@ -765,10 +765,10 @@ fn evaluate_ready(app: &tauri::AppHandle, try_automatic_install: bool) {
     let native_reason = preflight_reason(app);
     let idle = idle_seconds();
     let idle_ready = crate::update_policy::idle_hold_reason(idle, IDLE_SECONDS).is_none();
-    if try_automatic_install && native_reason.is_none() && idle_ready {
+    if native_reason.is_none() && idle_ready {
         // Attempt immediately after verification once idle is already met.
         // install() repeats every safety check before writing state or restart.
-        let _ = install(app, true);
+        let _ = install(app, InstallRequest::Background);
     }
     let Ok(current) = status(app) else { return };
     if current.phase != "ready" {
@@ -1208,31 +1208,17 @@ fn record_handshake(app: &tauri::AppHandle, epoch: u64, version: &str, outcome: 
         }
     };
 }
-fn install(app: &tauri::AppHandle, automatic: bool) -> Result<(), String> {
-    install_with_policy(app, automatic, false)
-}
-fn install_policy_allows(manual_test: bool, automatic: bool, explicit_test: bool) -> bool {
-    if manual_test {
-        explicit_test && !automatic
-    } else {
-        !explicit_test
-    }
-}
-fn install_with_policy(
-    app: &tauri::AppHandle,
-    automatic: bool,
-    explicit_test: bool,
-) -> Result<(), String> {
+fn install(app: &tauri::AppHandle, request: InstallRequest) -> Result<(), String> {
     if !enabled() {
         return Ok(());
     }
-    if !crate::update_policy::idle_allows_install(automatic, idle_seconds(), IDLE_SECONDS) {
+    if !request.allows_input_state(idle_seconds(), IDLE_SECONDS) {
         return Ok(());
     }
     let install_version = {
         let state = app.state::<Updates>();
         let mut s = state.status.lock().map_err(err)?;
-        if !install_policy_allows(s.manual_test, automatic, explicit_test) {
+        if !request.accepts_package(s.manual_test) {
             return Ok(());
         }
         if s.phase != "ready" {
@@ -1247,13 +1233,13 @@ fn install_with_policy(
     };
     verification_event(
         app,
-        if explicit_test {
+        if request == InstallRequest::DeveloperTest {
             "test-install-start"
         } else {
             "normal-install-start"
         },
         Some(&install_version),
-        Some(automatic),
+        Some(request == InstallRequest::Background),
     );
     let mut snapshot_written = false;
     let mut prepared_epoch = None;
@@ -1310,7 +1296,7 @@ fn install_with_policy(
             if gate.epoch != epoch || !gate.ready() {
                 return Err("작업 상태가 바뀌어 설치를 보류했습니다".into());
             }
-            if automatic && idle_seconds().is_none_or(|s| s < IDLE_SECONDS) {
+            if !request.allows_input_state(idle_seconds(), IDLE_SECONDS) {
                 return Err("다시 사용 중이어서 설치를 보류했습니다".into());
             }
             crate::update_restore::save(&app)?;
@@ -1412,8 +1398,7 @@ pub fn initialize(app: &tauri::AppHandle) {
                 });
             }
             // Restoring verified bytes does not grant permission to interrupt input.
-            let _ = install(&app, true);
-            evaluate_ready(&app, false);
+            evaluate_ready(&app);
             std::thread::sleep(Duration::from_secs(RETRY_SECONDS));
         }
     });
@@ -1499,10 +1484,9 @@ mod tests {
             let restored = serde_json::from_slice(&serde_json::to_vec(&manifest).unwrap()).unwrap();
             let actual = cache_manual_test(&restored).unwrap();
             assert_eq!(actual, manual);
-            assert_eq!(install_policy_allows(actual, true, false), !manual);
-            assert_eq!(install_policy_allows(actual, false, false), !manual);
-            assert_eq!(install_policy_allows(actual, false, true), manual);
-            assert!(!install_policy_allows(actual, true, true));
+            assert_eq!(InstallRequest::Background.accepts_package(actual), !manual);
+            assert_eq!(InstallRequest::User.accepts_package(actual), !manual);
+            assert_eq!(InstallRequest::DeveloperTest.accepts_package(actual), manual);
         }
         assert!(cache_manual_test(&json!({"_jajan_install_policy":"unknown"})).is_err());
         assert!(cache_manual_test(&json!({"_jajan_install_policy":null})).is_err());

@@ -5,6 +5,7 @@
   root.setAttribute('data-language-pending', '');
   const catalog = window.jajanMessages;
   let state = { choice: 'system', locale: 'en', revision: -1 };
+  let ready = false;
   const bindings = new WeakMap();
   function t(key, variables, locale = state.locale) {
     if (key && typeof key === 'object' && Object.hasOwn(key, 'message')) return t(key.message, key.values, locale);
@@ -80,9 +81,7 @@
       }
     }
   }
-  function apply(snapshot) {
-    if (!snapshot || snapshot.revision < state.revision) return;
-    state = snapshot;
+  function render() {
     root.lang = state.locale;
     for (const el of document.querySelectorAll('[data-language-bound]')) {
       for (const [field, record] of bindings.get(el) ?? []) write(el, field, record);
@@ -91,13 +90,19 @@
     if (select) select.value = state.choice;
     window.dispatchEvent(new Event('jajan-language-change'));
   }
+  function apply(snapshot) {
+    if (!snapshot || snapshot.revision <= state.revision) return;
+    state = snapshot;
+    if (ready) render();
+  }
   window.jajanLanguage = { apply, bind, raw, t, source: key => t(key, undefined, 'source'), msg: (message, values) => ({message, values}), get choice() { return state.choice; }, get locale() { return state.locale; } };
   const initial = window.__TAURI__?.core.invoke('language_status')
     .then(apply).catch(error => console.error('Could not read language preference', error));
   document.addEventListener('DOMContentLoaded', async () => {
     registerMarkup();
     await initial;
-    apply(state);
+    ready = true;
+    render();
     root.removeAttribute('data-language-pending');
   }, { once: true });
 })();

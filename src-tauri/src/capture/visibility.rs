@@ -72,7 +72,7 @@ fn set_on_main(app: &tauri::AppHandle, generation: u64, hide: bool) -> Result<()
                 continue;
             };
             #[cfg(not(target_os = "macos"))]
-            if crate::layout::arrangement_id(window.label()).is_some()
+            if crate::memo_host::MemoHost::from_label(window.label()).is_some()
                 && !crate::stash::owns(&window)
             {
                 frames.push(crate::layout::window_rect(&window)?);

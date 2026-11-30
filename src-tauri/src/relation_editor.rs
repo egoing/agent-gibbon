@@ -16,17 +16,10 @@ struct Draft {
     pickers: Vec<String>,
 }
 static GENERATION: AtomicU64 = AtomicU64::new(1);
-fn id(label: &str) -> Option<&str> {
-    if label == "main" || label.starts_with("terminal-") {
-        Some(label)
-    } else {
-        label
-            .strip_prefix("note-")
-            .or_else(|| label.strip_prefix("webview-"))
-    }
-}
 fn caller(view: &tauri::Webview) -> Result<String, String> {
-    let id = id(view.label()).ok_or("메모 툴바에서만 연결할 수 있습니다")?;
+    let id = crate::memo_host::MemoHost::from_label(view.label())
+        .map(|host| host.id())
+        .ok_or("메모 툴바에서만 연결할 수 있습니다")?;
     let host =
         relations::endpoint_window(view.app_handle(), id).ok_or("메모를 찾을 수 없습니다")?;
     if host.label() != view.window().label() {
@@ -171,7 +164,7 @@ pub fn relation_pick(window: WebviewWindow, x: f64, y: f64, choose: bool) -> Res
     let candidates: Vec<_> = crate::web::managed_windows(app)
         .values()
         .filter_map(|w| {
-            let id = id(w.label())?;
+            let id = crate::memo_host::MemoHost::from_label(w.label())?.id();
             let host = relations::endpoint_window(app, id)?;
             if host.label() != w.label() {
                 return None;

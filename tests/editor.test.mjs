@@ -79,12 +79,30 @@ test('dirty state defers acknowledgement; clean focus departure confirms only ob
   app.input('초안');await app.leave();assert.equal(app.calls.some(([n])=>n==='acknowledge_feedback'),false);
   await app.action('cancel');await app.leave();assert.equal(app.calls.filter(([n])=>n==='acknowledge_feedback').at(-1)[1].revision,2);
 });
-test('copy shortcut copies the whole draft and the button keeps the selection',async()=>{
-  const app=await setup();app.input('작성중');app.state.selection='중';
-  let prevented=false;app.events.keydown({key:'c',metaKey:true,preventDefault(){prevented=true;}});assert.equal(prevented,true);
+test('editor keeps native copy while toolbar commands and the button copy the whole draft', async () => {
+  const app = await setup();
+  app.input('작성중');
+  app.state.selection = '중';
+  function copyCommand(type, focusedElement) {
+    app.state.focusedElement = focusedElement;
+    let prevented = false;
+    app.events[type]({
+      type, key: 'c', metaKey: true, isTrusted: true,
+      preventDefault() { prevented = true; }, stopPropagation() {},
+    });
+    return prevented;
+  }
+  app.element('checkbox').parentElement = app.element('memo-editor');
+  for (const type of ['keydown', 'copy']) {
+    assert.equal(copyCommand(type, 'memo-editor'), false);
+    assert.equal(copyCommand(type, 'checkbox'), true);
+    assert.equal(copyCommand(type, 'copy'), true);
+  }
+  app.state.focusedElement = 'memo-editor';
   await app.element('copy').listeners.click();
-  assert.deepEqual(app.calls.filter(([n])=>n==='clipboard-text').map(([,text])=>text),['작성중','중']);
-  assert.equal(app.calls.some(([n])=>n==='save_note'),false);
+  assert.deepEqual(app.calls.filter(([name]) => name === 'clipboard-text').map(([, text]) => text),
+    Array(5).fill('작성중'));
+  assert.equal(app.calls.some(([name]) => name === 'save_note'), false);
 });
 test('image notes keep native copy and shortcut export with no text editor',async()=>{
   const app=await setup({capture:{width:100,height:100}});assert.equal(app.element('editor').hidden,true);

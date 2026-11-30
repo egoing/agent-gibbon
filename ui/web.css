@@ -32,5 +32,3 @@ main { margin-top: var(--toolbar-row-height); }
 #web-form .recent-remove { flex: 0 0 auto; width: auto; font-size: 11px; background: transparent; border-color: transparent; }
 #web-form :is(.recent-open, .recent-remove):hover { background: var(--panel); }
 #web-form :is(.recent-open, .recent-remove):disabled { opacity: .5; cursor: wait; }
-
-:root[data-memo-design="color"] button:disabled { opacity:1; color:var(--secondary); }

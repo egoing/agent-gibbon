@@ -21,6 +21,7 @@ mod language_menu;
 mod layout;
 mod local_trace;
 mod memo_color;
+mod memo_host;
 mod model;
 mod monitor_layout;
 mod opacity;
@@ -66,11 +67,7 @@ use tauri::{Emitter, Manager, State};
 type AppNotes = Mutex<BTreeMap<String, Note>>;
 type PointerStates = Mutex<BTreeMap<String, bool>>;
 fn label(id: &str) -> String {
-    if id == "main" {
-        "main".into()
-    } else {
-        format!("note-{id}")
-    }
+    memo_host::MemoHost::Note(id).label()
 }
 // The configured main memo is the template for all trusted memo hosts.
 fn memo_window_config(app: &tauri::AppHandle) -> &tauri::utils::config::WindowConfig {
@@ -112,6 +109,9 @@ fn create_window(
 // Called only on Tauri's main thread. macOS `show()` makes the window key;
 // ordering it front directly preserves the user's active application.
 fn show_without_focus(win: &tauri::WebviewWindow) -> Result<(), String> {
+    if memo_host::MemoHost::from_label(win.label()).is_none() {
+        return stash::show_frame(win);
+    }
     opacity::reset_for_reveal(win)?;
     sync_opacity(win.clone())?;
     if stash::owns(win) {
@@ -211,6 +211,10 @@ fn sync_opacity(window: tauri::WebviewWindow) -> Result<f64, String> {
             .map_err(|e| e.to_string())?
             .remove(window.label());
         opacity::set_native(&window, 1.0)?;
+        return Ok(1.0);
+    }
+    // Auxiliary surfaces own their native alpha (some have no queryable alpha).
+    if memo_host::MemoHost::from_label(window.label()).is_none() {
         return Ok(1.0);
     }
     let hovered = sync_pointer(&window)?;
@@ -315,7 +319,7 @@ fn snapshot(
     let _timing = telemetry::Timing::new("snapshot.request");
     // Tauri injects the calling window; the frontend cannot select another note.
     let mut trace = local_trace::Call::new(true);
-    let id = window.label().strip_prefix("note-").unwrap_or("main");
+    let id = crate::memo_host::MemoHost::note_id(window.label()).ok_or("메모 창이 아닙니다")?;
     trace.stage(local_trace::Stage::NotesWait);
     let note = {
         let notes = {
@@ -344,7 +348,9 @@ fn save_note(
     let app = window.app_handle();
     let id = match (window.label(), id) {
         (manager::LABEL, Some(id)) => id,
-        (label, None) => memo_id_from_window(label).ok_or("메모 창이 아닙니다")?.to_owned(),
+        (label, None) => memo_host::MemoHost::note_id(label)
+            .ok_or("메모 창이 아닙니다")?
+            .to_owned(),
         _ => return Err("메모를 찾을 수 없습니다".into()),
     };
     let mut notes = notes.lock().map_err(|e| e.to_string())?;
@@ -374,18 +380,10 @@ fn hide_note(window: tauri::WebviewWindow) -> Result<(), String> {
     tray::sync_visibility(window.app_handle())
 }
 type ClosedNotes = std::sync::Mutex<std::collections::BTreeMap<String, Value>>;
-fn memo_id_from_window(label: &str) -> Option<&str> {
-    if label == "main" {
-        Some("main")
-    } else {
-        label.strip_prefix("note-").filter(|id| !id.is_empty())
-    }
-}
-
 #[cfg(target_os = "macos")]
 #[tauri::command]
 fn close_hit_rect(window: tauri::WebviewWindow, rect: [f64; 4]) -> Result<(), String> {
-    if memo_id_from_window(window.label()).is_none() {
+    if memo_host::MemoHost::note_id(window.label()).is_none() {
         return Err("메모 창이 아닙니다".into());
     }
     extern "C" {
@@ -402,7 +400,7 @@ fn close_hit_rect(window: tauri::WebviewWindow, rect: [f64; 4]) -> Result<(), St
 #[tauri::command]
 fn close_note(window: tauri::WebviewWindow) -> Result<(), String> {
     let app = window.app_handle();
-    let id = memo_id_from_window(window.label())
+    let id = memo_host::MemoHost::note_id(window.label())
         .ok_or("메모 창이 아닙니다")?
         .to_string();
     #[cfg(target_os = "macos")]
@@ -886,7 +884,7 @@ fn serve(endpoint: ipc::Endpoint, initial_open: bool) -> Result<(), String> {
                 }
                 return;
             }
-            if memo_id_from_window(win.label()).is_none() {
+            if memo_host::MemoHost::note_id(win.label()).is_none() {
                 return;
             }
             #[cfg(any(target_os = "macos", windows))]
@@ -1144,8 +1142,27 @@ fn reopen_from_icon(app: &tauri::AppHandle) -> Result<(), String> {
     manager::open(app)
 }
 
+const CLI_USAGE: &str = concat!(
+    "jajan open [--id ID] [--color #RRGGBB] [--title TEXT] [--status TEXT] [--file PATH|- | --markdown TEXT]; ",
+    "jajan update [--id ID] [--color #RRGGBB] [--title TEXT] [--status TEXT] ",
+    "[(--file PATH|- | --markdown TEXT) [--change-mode (diff | replace [--highlight none|newly-completed])]]; ",
+    "jajan close|inspect [--id ID]; jajan list; jajan web [--id web-ID] [--url URL]; ",
+    "jajan diagnostics|diagnostics-probe; jajan workspace <command>"
+);
+
 fn parse(args: &[String]) -> Result<Request, String> {
-    let action = match args.first().map(String::as_str) { Some("workspace") => Action::Workspace(workspace::parse(&args[1..])?), Some("diagnostics") => Action::Diagnostics, Some("diagnostics-probe") => Action::Probe, Some("web") => Action::Web, Some("open") => Action::Open, Some("update") => Action::Update, Some("close") => Action::Close, Some("inspect") => Action::Inspect, Some("list") => Action::List, _ => return Err("사용법: jajan web [--id web-ID] [--url URL]; jajan diagnostics|diagnostics-probe; open|update [--id ID] [--color #RRGGBB] [--title 제목] [--status 상태] [--file 경로|- 또는 --markdown 본문] / close|inspect [--id ID] / list".into()) };
+    let action = match args.first().map(String::as_str) {
+        Some("workspace") => Action::Workspace(workspace::parse(&args[1..])?),
+        Some("diagnostics") => Action::Diagnostics,
+        Some("diagnostics-probe") => Action::Probe,
+        Some("web") => Action::Web,
+        Some("open") => Action::Open,
+        Some("update") => Action::Update,
+        Some("close") => Action::Close,
+        Some("inspect") => Action::Inspect,
+        Some("list") => Action::List,
+        _ => return Err(format!("사용법: {CLI_USAGE}")),
+    };
     let mut request = Request {
         url: None,
         action,
@@ -1404,7 +1421,7 @@ fn main() {
         )
     } else if args == ["--help"] || args == ["-h"] {
         Ok(
-            json!({"ok":true,"workspace":workspace::USAGE,"usage":"jajan web [--id web-ID] [--url URL]; jajan diagnostics|diagnostics-probe; open|update [--id ID] [--color #RRGGBB] [--title TEXT] [--status TEXT] [--change-mode diff|replace] [--highlight none|newly-completed] [--file PATH|- | --markdown TEXT]; jajan close|inspect [--id ID]; jajan list","note":"open/web은 앱을 시작하거나 창을 생성·복원합니다. web의 ID 생략은 새 웹 창, open의 ID 생략은 main이며 close는 숨기기입니다. 색상은 #RRGGBB입니다."}),
+            json!({"ok":true,"workspace":workspace::USAGE,"usage":CLI_USAGE,"note":"open/web은 앱을 시작하거나 창을 생성·복원합니다. web의 ID 생략은 새 웹 창, open의 ID 생략은 main이며 close는 숨기기입니다. 색상은 #RRGGBB입니다."}),
         )
     } else {
         cli(&args)
@@ -1502,9 +1519,15 @@ mod tests {
 
     #[test]
     fn permission_window_never_resolves_to_main_note() {
-        assert_eq!(super::memo_id_from_window("permission-guide"), None);
-        assert_eq!(super::memo_id_from_window("main"), Some("main"));
-        assert_eq!(super::memo_id_from_window("note-example"), Some("example"));
+        assert_eq!(
+            super::memo_host::MemoHost::note_id("permission-guide"),
+            None
+        );
+        assert_eq!(super::memo_host::MemoHost::note_id("main"), Some("main"));
+        assert_eq!(
+            super::memo_host::MemoHost::note_id("note-example"),
+            Some("example")
+        );
     }
     #[test]
     fn window_labels_do_not_collide() {

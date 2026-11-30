@@ -20,6 +20,34 @@ impl Feedbacks {
         }
         Ok(())
     }
+
+    fn acknowledge(
+        &self,
+        store: &crate::storage::Store,
+        id: &str,
+        note: &mut crate::model::Note,
+        revision: u64,
+    ) -> Result<bool, String> {
+        if note.revision != revision
+            || (!note.has_pending_changes() && note.completion_html.is_none())
+        {
+            return Ok(false);
+        }
+        let label = crate::label(id);
+        let mut highlights = self.highlights.lock().map_err(|e| e.to_string())?;
+        // A failed save must leave the baseline, highlight and attention intact.
+        store.acknowledge_changes(id, note)?;
+        highlights.remove(&label);
+        drop(highlights);
+        self.clear_attention(&label);
+        Ok(true)
+    }
+
+    fn clear_attention(&self, label: &str) {
+        if let Ok(mut deadlines) = self.deadlines.lock() {
+            deadlines.remove(label);
+        }
+    }
 }
 
 fn sync_highlight(highlights: &mut BTreeMap<String, u64>, label: &str, note: &crate::model::Note) {
@@ -40,36 +68,19 @@ pub fn highlight_revision(window: &WebviewWindow) -> Option<u64> {
         .copied()
 }
 
-#[cfg(test)]
-fn acknowledge(highlights: &mut BTreeMap<String, u64>, label: &str, revision: u64) -> bool {
-    if highlights.get(label) != Some(&revision) {
-        return false;
-    }
-    highlights.remove(label);
-    true
-}
-
 #[tauri::command]
 pub fn acknowledge_feedback(window: WebviewWindow, revision: u64) -> Result<bool, String> {
     // Keep the same notes -> feedback lock order as snapshot and save_note.
     let notes = window.state::<crate::AppNotes>();
     let mut notes = notes.lock().map_err(|e| e.to_string())?;
-    let id = window.label().strip_prefix("note-").unwrap_or("main");
+    let id = crate::memo_host::MemoHost::note_id(window.label()).ok_or("메모 창이 아닙니다")?;
     let note = notes.get_mut(id).ok_or("메모를 찾을 수 없습니다")?;
-    let state = window.state::<Feedbacks>();
-    let mut highlights = state.highlights.lock().map_err(|e| e.to_string())?;
-    if note.revision != revision || (!note.has_pending_changes() && note.completion_html.is_none())
-    {
-        return Ok(false);
-    }
-    // Persist first: a failed save must leave both the baseline and highlight intact.
-    window
-        .state::<crate::storage::Store>()
-        .acknowledge_changes(id, note)?;
-    highlights.remove(window.label());
-    drop(highlights);
-    clear(&window);
-    Ok(true)
+    window.state::<Feedbacks>().acknowledge(
+        &window.state::<crate::storage::Store>(),
+        id,
+        note,
+        revision,
+    )
 }
 
 pub fn active(window: &WebviewWindow) -> bool {
@@ -84,9 +95,7 @@ fn live(deadline: Option<Instant>, now: Instant) -> bool {
     deadline.is_some_and(|deadline| now < deadline)
 }
 pub fn clear(window: &WebviewWindow) {
-    if let Ok(mut deadlines) = window.state::<Feedbacks>().deadlines.lock() {
-        deadlines.remove(window.label());
-    }
+    window.state::<Feedbacks>().clear_attention(window.label());
 }
 // Direct editor saves are already reviewed; clear both retained and transient feedback.
 pub fn edited(window: &WebviewWindow) -> Result<(), String> {
@@ -196,22 +205,60 @@ mod tests {
     }
 
     #[test]
-    fn acknowledgement_is_revision_guarded_and_does_not_touch_opacity() {
+    fn acknowledgement_clears_only_the_observed_notes_feedback_after_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::storage::Store(dir.path().to_path_buf());
         let state = Feedbacks::default();
+        let mut note = crate::model::Note::default();
+        for body in ["original", "changed"] {
+            note.apply(
+                &serde_json::from_value(serde_json::json!({
+                    "action": "update", "markdown": body
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        let revision = note.revision;
         let deadline = Instant::now() + Duration::from_secs(3);
-        state.deadlines.lock().unwrap().insert("a".into(), deadline);
-        let mut highlights = state.highlights.lock().unwrap();
-        highlights.insert("a".into(), 2);
-        highlights.insert("b".into(), 4);
-        assert!(!acknowledge(&mut highlights, "a", 1));
-        assert_eq!(highlights.get("a"), Some(&2));
-        assert!(acknowledge(&mut highlights, "a", 2));
-        assert_eq!(highlights.get("b"), Some(&4));
-        assert_eq!(state.deadlines.lock().unwrap().get("a"), Some(&deadline));
-        highlights.insert("a".into(), 3);
-        assert!(!acknowledge(&mut highlights, "a", 2));
-        state.deadlines.lock().unwrap().clear();
-        assert_eq!(highlights.get("a"), Some(&3));
+        for id in ["a", "b"] {
+            let label = crate::label(id);
+            sync_highlight(&mut state.highlights.lock().unwrap(), &label, &note);
+            state.deadlines.lock().unwrap().insert(label, deadline);
+        }
+        assert!(!state
+            .acknowledge(&store, "a", &mut note, revision - 1)
+            .unwrap());
+        let blocked = dir.path().join("blocked");
+        std::fs::File::create(&blocked).unwrap();
+        assert!(state
+            .acknowledge(&crate::storage::Store(blocked), "a", &mut note, revision)
+            .is_err());
+        assert!(note.has_pending_changes());
+        assert_eq!(
+            state.highlights.lock().unwrap().get("note-a"),
+            Some(&revision)
+        );
+        assert_eq!(
+            state.deadlines.lock().unwrap().get("note-a"),
+            Some(&deadline)
+        );
+
+        assert!(state.acknowledge(&store, "a", &mut note, revision).unwrap());
+        assert!(!store.load().unwrap()["a"].has_pending_changes());
+        assert_eq!(
+            *state.highlights.lock().unwrap(),
+            BTreeMap::from([("note-b".into(), revision)])
+        );
+        assert_eq!(
+            *state.deadlines.lock().unwrap(),
+            BTreeMap::from([("note-b".into(), deadline)])
+        );
+        assert!(!state.acknowledge(&store, "a", &mut note, revision).unwrap());
+
+        note.completion_html = Some("completed".into());
+        assert!(state.acknowledge(&store, "a", &mut note, revision).unwrap());
+        assert!(note.completion_html.is_none());
     }
     #[test]
     fn deadlines_restart_and_are_isolated_without_stale_callbacks() {

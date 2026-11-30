@@ -166,15 +166,12 @@ pub fn last_command(app: &tauri::AppHandle, id: &str) -> Option<String> {
         .clone()
 }
 fn supported(label: &str) -> bool {
-    label == "main"
-        || ["note-", "terminal-", "webview-"].iter().any(|prefix| {
-            label.strip_prefix(prefix).is_some_and(|id| {
-                !id.is_empty()
-                    && id.len() <= 128
-                    && id
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-            })
+    crate::memo_host::MemoHost::from_label(label).is_some()
+        && label.split_once('-').is_none_or(|(_, suffix)| {
+            suffix.len() <= 128
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         })
 }
 #[derive(Clone, Serialize, Deserialize)]

@@ -30,7 +30,7 @@ impl View {
 #[derive(Default)]
 pub struct Surfaces(Mutex<BTreeMap<String, View>>);
 fn memo(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == "main" || window.label().starts_with("note-") {
+    if crate::memo_host::MemoHost::note_id(window.label()).is_some() {
         Ok(())
     } else {
         Err("메모 창에서만 사용할 수 있습니다".into())

@@ -1,6 +1,6 @@
 //! Explicit local preference; startup/status checks never reconcile OS registration.
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Write, path::Path, sync::Mutex};
+use std::{fs, path::Path, sync::Mutex};
 use tauri::Manager;
 
 #[cfg(target_os = "macos")]
@@ -64,12 +64,7 @@ fn read(path: &Path) -> Result<Choice, String> {
 fn persist(path: &Path, choice: &Choice) -> Result<(), String> {
     let parent = path.parent().ok_or("자동 실행 저장 경로 오류")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    serde_json::to_writer(&mut file, choice).map_err(|e| e.to_string())?;
-    file.flush().map_err(|e| e.to_string())?;
-    file.as_file().sync_all().map_err(|e| e.to_string())?;
-    file.persist(path).map_err(|e| e.to_string())?;
-    Ok(())
+    crate::storage::replace_json(path, choice)
 }
 fn change_choice(
     path: &Path,
