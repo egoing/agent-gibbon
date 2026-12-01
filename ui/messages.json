@@ -394,10 +394,15 @@
     "en": "Sent to Sentry in Iowa, United States. Originals: up to 30 days. Read the notice for backup and aggregate retention and overseas transfer details.",
     "ja": "米国アイオワ州のSentryに送信します。原本の保存は最長30日です。バックアップ・集計情報の保存期間と国外移転については通知をご覧ください。"
   },
-  "Turning this off saves withdrawal immediately. Turning it on requires Save Changes. A request already started before withdrawal may finish. Previously uploaded information is handled separately.": {
-    "ko": "끄면 동의 철회가 즉시 저장됩니다. 켜려면 변경 사항을 저장하세요. 철회 전에 시작한 요청은 완료될 수 있으며 이미 전송된 정보는 별도로 처리합니다.",
-    "en": "Turning this off saves withdrawal immediately. Turning it on requires Save Changes. A request already started before withdrawal may finish. Previously uploaded information is handled separately.",
-    "ja": "オフにすると同意を直ちに撤回します。オンにするには変更を保存してください。撤回前に開始した送信は完了する場合があります。送信済みの情報は別途取り扱います。"
+  "Changes are saved immediately. A request already started before withdrawal may finish. Previously uploaded information is handled separately.": {
+    "ko": "선택을 바꾸면 즉시 저장됩니다. 철회 전에 시작한 요청은 완료될 수 있으며 이미 전송된 정보는 별도로 처리합니다.",
+    "en": "Changes are saved immediately. A request already started before withdrawal may finish. Previously uploaded information is handled separately.",
+    "ja": "選択を変更するとすぐに保存されます。撤回前に開始した送信は完了する場合があります。送信済みの情報は別途取り扱います。"
+  },
+  "Accept the current Terms of Use before enabling diagnostic sharing.": {
+    "ko": "진단 정보 공유를 사용하려면 현재 이용약관에 먼저 동의하세요.",
+    "en": "Accept the current Terms of Use before enabling diagnostic sharing.",
+    "ja": "診断情報の共有を有効にするには、現在の利用規約に先に同意してください。"
   },
   "Sharing is unavailable until all privacy details are published. Read the Privacy Notice for the current operator, storage region and retention information.": {
     "ko": "개인정보 처리 세부 사항이 공개되면 공유할 수 있습니다. 운영자, 저장 지역과 보관 기간은 개인정보 안내에서 확인하세요.",
@@ -413,11 +418,6 @@
     "ko": "개인정보 안내",
     "en": "Privacy Notice",
     "ja": "プライバシー通知"
-  },
-  "Save Changes": {
-    "ko": "변경 사항 저장",
-    "en": "Save Changes",
-    "ja": "変更を保存"
   },
   "스킬을 불러오는 중입니다.": {
     "ko": "스킬을 불러오는 중입니다.",
@@ -1793,16 +1793,6 @@
     "ko": "개인정보 설정을 읽지 못했습니다. 공유는 꺼져 있습니다. 다시 시도하세요.",
     "en": "Could not load privacy choices. Sharing stays off. Retry to continue.",
     "ja": "設定を読み込めませんでした。共有はオフのままです。再試行してください。"
-  },
-  "Not sharing. No changes to save.": {
-    "ko": "공유하지 않습니다. 저장할 변경 사항이 없습니다.",
-    "en": "Not sharing. No changes to save.",
-    "ja": "共有していません。保存する変更はありません。"
-  },
-  "Saved. Your choice applies now.": {
-    "ko": "저장했습니다. 지금부터 선택한 설정을 적용합니다.",
-    "en": "Saved. Your choice applies now.",
-    "ja": "保存しました。設定が適用されました。"
   },
   "Could not exit. Please close the app.": {
     "ko": "종료하지 못했습니다. 앱을 닫아 주세요.",

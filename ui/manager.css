@@ -25,7 +25,7 @@
 .settings-content{min-width:0;overflow:auto;padding:20px 28px;scrollbar-gutter:auto}
 .settings-content h2{font-size:21px;margin:12px 0}
 .settings-content .privacy-card{padding:0}
-.settings-content .privacy-links,.settings-content .privacy-actions{flex-wrap:wrap}
+.settings-content .privacy-links{flex-wrap:wrap}
 @media(max-width:680px){#settings-page{grid-template-columns:164px minmax(0,1fr)}.settings-content{padding:16px}.settings-sidebar{padding:16px 8px}.settings-sidebar button{font-size:14px;padding:8px}}
 
 #skills-list{max-width:720px;margin-top:20px}
@@ -56,7 +56,7 @@ a{color:var(--manager-text);text-decoration:underline}
 button:hover:not(:disabled):not([aria-disabled=true]){background:var(--manager-focus-surface)}
 input:focus-visible,a:focus-visible{outline:2px solid var(--manager-focus);outline-offset:3px}
 .detail-error,#error{color:var(--manager-error);background:var(--manager-error-surface)}
-#privacy-sharing-status,#privacy-save-result{color:var(--manager-success)}
+#privacy-sharing-status{color:var(--manager-success)}
 #settings-appearance{max-width:720px}
 .theme-options{border:1px solid var(--manager-border);padding:20px;margin:20px 0;display:flex;flex-wrap:wrap;gap:16px 24px}
 .theme-options legend{padding:0 6px;font-weight:600}
