@@ -47,6 +47,8 @@ mod web;
 #[cfg(windows)]
 mod windows_contact;
 #[cfg(windows)]
+mod windows_jump_list;
+#[cfg(windows)]
 mod windows_process;
 #[cfg(windows)]
 mod windows_window;
@@ -453,6 +455,10 @@ fn toggle_pin(window: tauri::WebviewWindow) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 fn apply(app: &tauri::AppHandle, request: Request) -> Result<Value, String> {
+    #[cfg(windows)]
+    if let Action::JumpListFocus(pid) = request.action {
+        return windows_jump_list::focus(app, pid, request.id.as_deref());
+    }
     apply_with_presentation(app, request, entrance::Presentation::Cursor, None)
 }
 fn apply_direct(app: &tauri::AppHandle, request: Request) -> Result<Value, String> {
@@ -600,6 +606,8 @@ fn apply_with_presentation(
         | Action::Probe
         | Action::Web
         | Action::Workspace(_) => (),
+        #[cfg(windows)]
+        Action::JumpListFocus(_) => unreachable!(),
     }
     // Existing metadata is recollected before the next menu open. Replacing a
     // tracking native menu here would dismiss it during background updates.
@@ -614,6 +622,10 @@ fn apply_with_presentation(
     response
 }
 fn serve(endpoint: ipc::Endpoint, initial_open: bool) -> Result<(), String> {
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    let jump_list = windows_jump_list::register(&context.config().identifier)
+        .then(windows_jump_list::Publisher::default);
     // CLI starts with --serve too: restored visible windows still need the
     // foreground target captured before Tao/Wry can activate this process.
     #[cfg(target_os = "macos")]
@@ -1081,7 +1093,7 @@ fn serve(endpoint: ipc::Endpoint, initial_open: bool) -> Result<(), String> {
             });
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .map_err(|e| e.to_string())?;
     app.run(move |_app, _event| {
         // Complete the launch transaction after Tao activation and Tauri setup.
@@ -1094,6 +1106,10 @@ fn serve(endpoint: ipc::Endpoint, initial_open: bool) -> Result<(), String> {
             }
             #[cfg(target_os = "macos")]
             app_activation::install(_app);
+            #[cfg(windows)]
+            if let Some(publisher) = &jump_list {
+                publisher.start(_app);
+            }
             #[cfg(target_os = "macos")]
             if !autostart::login_launch() && (initial_open || privacy::onboarding_required(_app)) {
                 // Explicit app launch/required onboarding focus only after Tao
@@ -1120,6 +1136,10 @@ fn serve(endpoint: ipc::Endpoint, initial_open: bool) -> Result<(), String> {
             session_restore::checkpoint(_app);
         }
         if matches!(_event, tauri::RunEvent::Exit) {
+            #[cfg(windows)]
+            if let Some(publisher) = &jump_list {
+                publisher.clear(_app);
+            }
             telemetry::shutdown(_app);
             terminal::shutdown(_app);
         }
@@ -1386,6 +1406,13 @@ fn main() {
         std::process::exit(1);
     }
     let args: Vec<_> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if let [flag, pid, label] = args.as_slice() {
+        if flag == windows_jump_list::FOCUS_FLAG {
+            windows_jump_list::forward(pid, label);
+            return;
+        }
+    }
     // Explorer launches should leave only the detached GUI, not a console window.
     #[cfg(windows)]
     let args = if args.is_empty() {

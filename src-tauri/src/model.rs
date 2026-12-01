@@ -28,6 +28,8 @@ pub enum Action {
     Diagnostics,
     Probe,
     Web,
+    #[cfg(windows)]
+    JumpListFocus(u32),
     Workspace(crate::workspace::Operation),
 }
 

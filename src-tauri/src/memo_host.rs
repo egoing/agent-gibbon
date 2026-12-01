@@ -7,6 +7,44 @@ pub(crate) enum MemoHost<'a> {
     Web(&'a str),
 }
 
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn titled_windows(app: &tauri::AppHandle) -> Vec<(tauri::WebviewWindow, String)> {
+    use tauri::Manager;
+
+    let notes = app.state::<crate::AppNotes>();
+    let titles = notes
+        .lock()
+        .map(|notes| {
+            notes
+                .iter()
+                .map(|(id, note)| {
+                    let title = if note.title.trim().is_empty() {
+                        crate::language::tr(if note.capture.is_some() {
+                            "화면 캡처"
+                        } else {
+                            "메모"
+                        })
+                        .into()
+                    } else {
+                        note.title.clone()
+                    };
+                    (crate::label(id), title)
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    titles
+        .into_iter()
+        .chain(crate::terminal::entries(app).into_iter().map(|terminal| {
+            let title = terminal.display_title();
+            (terminal.id, title)
+        }))
+        .filter_map(|(label, title)| app.get_webview_window(&label).map(|window| (window, title)))
+        .chain(crate::web::titled_windows(app))
+        .filter(|(window, _)| !crate::stash::owns(window))
+        .collect()
+}
+
 impl<'a> MemoHost<'a> {
     pub(crate) fn from_label(label: &'a str) -> Option<Self> {
         if label == "main" {
