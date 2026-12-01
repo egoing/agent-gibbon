@@ -246,8 +246,8 @@ fn session_rows(
     }
     Ok(rows)
 }
-#[cfg(target_os = "macos")]
-pub(crate) fn dock_windows(app: &tauri::AppHandle) -> Vec<(WebviewWindow, String)> {
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn titled_windows(app: &tauri::AppHandle) -> Vec<(WebviewWindow, String)> {
     let state = app.state::<Windows>();
     let Ok(records) = state.0.lock() else {
         return Vec::new();

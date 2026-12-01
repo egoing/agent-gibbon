@@ -45,6 +45,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["block2
 [target.'cfg(windows)'.dependencies]
 uds_windows = "1.2.1"
 winreg = "0.55"
+windows = { version = "0.61.3", features = ["Win32_Storage_EnhancedStorage", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
 
 # Full-screen pixel conversion/encoding must remain responsive in dev builds.
 # Keep application code unoptimized for debugging.
