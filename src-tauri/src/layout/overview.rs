@@ -529,23 +529,26 @@ pub(crate) fn is_surface(label: &str) -> bool {
 
 // Only the visit suspended by this selection may display its surfaces again.
 pub(crate) fn pause_capture(app: &tauri::AppHandle, generation: u64) {
-    if let Some(session) = app.state::<Overview>().session.lock().unwrap().as_mut() {
+    let Some(state) = app.try_state::<Overview>() else {
+        return;
+    };
+    let mut session = state.session.lock().unwrap();
+    if let Some(session) = session.as_mut() {
         session.paused_capture = Some(generation);
     }
 }
 
 pub(crate) fn resume_capture(app: &tauri::AppHandle, generation: u64) -> bool {
-    app.state::<Overview>()
-        .session
-        .lock()
-        .unwrap()
-        .as_mut()
-        .is_some_and(|session| {
-            session
-                .paused_capture
-                .take_if(|id| *id == generation)
-                .is_some()
-        })
+    let Some(state) = app.try_state::<Overview>() else {
+        return false;
+    };
+    let mut session = state.session.lock().unwrap();
+    session.as_mut().is_some_and(|session| {
+        session
+            .paused_capture
+            .take_if(|id| *id == generation)
+            .is_some()
+    })
 }
 
 /// Other explicit layout or stash commands leave overview before taking ownership.
