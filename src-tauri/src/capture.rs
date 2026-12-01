@@ -628,8 +628,9 @@ fn begin(app: &tauri::AppHandle, mode: SelectionMode, generation: u64) -> Result
             tauri::WebviewUrl::App("capture.html".into()),
         )
         .initialization_script(format!(
-            "window.captureNoteFrames = {};",
-            serde_json::to_string(&outlines).map_err(err)?
+            "window.captureNoteFrames = {}; window.captureIsImage = {};",
+            serde_json::to_string(&outlines).map_err(err)?,
+            mode == SelectionMode::Image,
         ))
         .title(crate::language::tr(match mode {
             SelectionMode::Image => "영역 캡처",

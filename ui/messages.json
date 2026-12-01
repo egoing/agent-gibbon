@@ -889,6 +889,16 @@
     "en": "Capture a region",
     "ja": "範囲をキャプチャ"
   },
+  "드래그하여 캡처할 영역을 지정하세요": {
+    "ko": "드래그하여 캡처할 영역을 지정하세요",
+    "en": "Drag to select the area to capture",
+    "ja": "ドラッグしてキャプチャする範囲を指定してください"
+  },
+  "드래그하여 창의 위치와 크기를 지정하세요": {
+    "ko": "드래그하여 창의 위치와 크기를 지정하세요",
+    "en": "Drag to set the window position and size",
+    "ja": "ドラッグしてウィンドウの位置とサイズを指定してください"
+  },
   "영역 텍스트 메모": {
     "ko": "영역 텍스트 메모",
     "en": "Text note in a region",
