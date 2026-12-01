@@ -18,18 +18,18 @@ for(const [width,height] of [[944,480],[600,360]]){
  await page.click('#settings-nav');
  await page.waitForFunction(()=>document.getElementById('privacy-setting-share').disabled===false);
  assert.equal(await page.$eval('#settings-privacy',e=>e.hidden),false);
+ assert.equal(await page.$('#privacy-save'),null);
  await page.click('#privacy-setting-share');
- const saves=()=>page.evaluate(()=>window.calls.filter(c=>c.name==='privacy_save').length);
- assert.equal(await saves(),0);
+ await page.waitForFunction(()=>window.calls.some(c=>c.name==='privacy_save'&&c.args.shareDiagnostics)
+   && !document.getElementById('privacy-setting-share').disabled);
  await page.focus('#settings-skills-nav');await page.keyboard.press('Space');
  assert.equal(await page.$eval('#settings-skills-nav',e=>e.getAttribute('aria-current')),'page');
  assert.equal(await page.$eval('#settings-skills',e=>e.hidden),false);
  await page.focus('#settings-privacy-nav');await page.keyboard.press('Enter');
  assert.equal(await page.$eval('#privacy-setting-share',e=>e.checked),true);
- await page.$eval('#privacy-save',e=>e.scrollIntoView());await page.click('#privacy-save');
- await page.waitForFunction(()=>window.calls.some(c=>c.name==='privacy_save'&&c.args.shareDiagnostics));
  await page.$eval('#privacy-setting-share',e=>e.scrollIntoView());await page.click('#privacy-setting-share');
  await page.waitForFunction(()=>window.calls.some(c=>c.name==='privacy_save'&&!c.args.shareDiagnostics));
+ assert.equal(await page.$eval('#privacy-welcome',e=>e.hidden),true);
  await page.$eval('.settings-content',e=>e.scrollTop=0);
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  assert(await page.$eval('.settings-content',e=>e.scrollWidth<=e.clientWidth));
@@ -37,5 +37,5 @@ for(const [width,height] of [[944,480],[600,360]]){
  await page.click('#settings-skills-nav');await page.screenshot({path:`/tmp/jajan-sidebar/skills-${width}.png`});
  await page.focus('#settings-privacy-nav');await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),'settings-skills-nav');
 }
-assert.deepEqual(errors,[]);console.log('PASS: two viewport layouts, sidebar click/Enter/Space/Tab, privacy draft, save and immediate withdrawal; no JavaScript errors.');
+assert.deepEqual(errors,[]);console.log('PASS: two viewport layouts, sidebar click/Enter/Space/Tab and immediate privacy saves; no JavaScript errors.');
 }finally{await browser.close();}
