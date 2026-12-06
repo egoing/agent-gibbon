@@ -29,7 +29,7 @@ pub fn list_title(raw: &str, id: &str, kind: Kind) -> String {
     }
     let suffix = format!(" ({id})");
     title = title.strip_suffix(&suffix).unwrap_or(title).trim();
-    if title.is_empty() || title == id {
+    if title.is_empty() {
         title = crate::language::tr(kind.default_title());
     }
     title.chars().take(30).collect()
@@ -93,10 +93,7 @@ mod tests {
         );
         for kind in [Kind::Note, Kind::Capture, Kind::Terminal] {
             assert_eq!(list_title("  ", "internal", kind), kind.default_title());
-            assert_eq!(
-                list_title("internal", "internal", kind),
-                kind.default_title()
-            );
+            assert_eq!(list_title("internal", "internal", kind), "internal");
         }
         assert_eq!(
             list_title(&"가".repeat(40), "id", Kind::Note),
