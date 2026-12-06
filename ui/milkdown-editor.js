@@ -8,7 +8,7 @@ import { addRowWithAlignment, createTable, gfm } from '@milkdown/preset-gfm';
 import { selectedRect } from '@milkdown/prose/tables';
 import { history } from '@milkdown/plugin-history';
 import { $prose } from '@milkdown/utils';
-import { Plugin, PluginKey, EditorState, TextSelection } from '@milkdown/prose/state';
+import { AllSelection, Plugin, PluginKey, EditorState, TextSelection } from '@milkdown/prose/state';
 import { closeHistory, isHistoryTransaction, undoDepth } from '@milkdown/prose/history';
 import { Decoration, DecorationSet } from '@milkdown/prose/view';
 import { preservesMarkdown } from './markdown-policy.mjs';
@@ -148,11 +148,16 @@ export async function createMemoEditor(root, onChange) {
           return true;
         },
         keydown(editorView, event) {
-          if (sourceMode && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey &&
-              event.key.toLowerCase() === 'a' && canEditFocused(editorView)) {
+          if (event.metaKey !== event.ctrlKey && !event.altKey && !event.shiftKey &&
+              event.key.toLowerCase() === 'a' && !event.isComposing && event.keyCode !== 229 &&
+              canEditFocused(editorView)) {
             event.preventDefault();
             const { doc, tr } = editorView.state;
-            editorView.dispatch(tr.setSelection(TextSelection.create(doc, 1, doc.content.size - 1)));
+            // Select document boundaries so replacement includes the list nodes.
+            const selection = sourceMode
+              ? TextSelection.create(doc, 1, doc.content.size - 1)
+              : new AllSelection(doc);
+            editorView.dispatch(tr.setSelection(selection));
             return true;
           }
           if (sourceMode && event.key === 'Enter' && !event.isComposing && event.keyCode !== 229 && canEditFocused(editorView)) {
