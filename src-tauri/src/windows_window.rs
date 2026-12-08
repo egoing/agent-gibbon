@@ -192,14 +192,14 @@ unsafe extern "system" fn observe_resize(
                 );
                 let dpi = unsafe { GetDpiForWindow(window) };
                 let dpi = if dpi == 0 { 96 } else { dpi };
-                // Image notes have a 2-DIP client minimum on both axes.
+                let toolbar = (crate::sizing::TOOLBAR_ROW_HEIGHT * f64::from(dpi) / 96.0).round();
                 let minimum = (2.0 * f64::from(dpi) / 96.0).ceil();
                 // SAFETY: WM_SIZING supplies a live writable RECT until return.
                 if constrain_sizing_rect(
                     unsafe { &mut *(lparam as *mut Rect) },
                     wparam,
-                    (width, height),
-                    frame,
+                    (width, (height - toolbar).max(1.0)),
+                    (frame.0, frame.1 + toolbar),
                     ratio,
                     minimum,
                 ) {
@@ -873,9 +873,11 @@ mod tests {
                 );
                 let (width, height) = dimensions(adjusted);
                 let (width, height) = (f64::from(width - frame.0), f64::from(height - frame.1));
+                let dpi = unsafe { GetDpiForWindow(image.0) };
+                let toolbar = (crate::sizing::TOOLBAR_ROW_HEIGHT * f64::from(dpi) / 96.0).round();
                 // A nearest physical pixel in the dependent axis is unavoidable.
                 assert!(
-                    (width - height * ratio).abs() <= ratio.max(1.0),
+                    (width - (height - toolbar) * ratio).abs() <= ratio.max(1.0),
                     "{edge}: {adjusted:?}"
                 );
                 assert!(width > 0. && height > 0.);
