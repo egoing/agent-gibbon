@@ -1,3 +1,4 @@
+import { mermaidView } from './mermaid-view.js';
 import './editor-compat.js';
 import { insertLiteral, pasteClipboard } from './editor-paste.js';
 import { Editor, rootCtx, defaultValueCtx, editorViewCtx, editorViewOptionsCtx, parserCtx, serializerCtx } from '@milkdown/core';
@@ -190,7 +191,7 @@ export async function createMemoEditor(root, onChange) {
     ctx.update(editorViewOptionsCtx, options => ({
       ...options, editable: () => !locked,
       attributes: () => ({ role: 'textbox', 'aria-label': window.jajanLanguage.t('메모 본문'), 'aria-multiline': 'true', spellcheck: 'false' }),
-      nodeViews: { list_item: taskView, table: tableView },
+      nodeViews: { code_block: mermaidView, list_item: taskView, table: tableView },
     }));
   }).use(commonmark).use(gfm).use(inertImage).use(inertLink).use(history).use(integration).create();
   view = editor.action(ctx => ctx.get(editorViewCtx));
