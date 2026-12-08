@@ -336,31 +336,28 @@ pub fn constrain_image(window: &WebviewWindow, width: f64, height: f64) -> Resul
 }
 
 fn set_image_ratio(window: &WebviewWindow, size: Option<LogicalSize<f64>>) -> Result<(), String> {
+    // Stored sizes describe the initial window, including the fixed toolbar.
+    let image = size.map(|s| LogicalSize::new(s.width, s.height - TOOLBAR_ROW_HEIGHT));
     #[cfg(target_os = "macos")]
     {
+        extern "C" {
+            fn jajan_set_capture_resize(
+                window: *mut std::ffi::c_void,
+                ratio: f64,
+                toolbar: f64,
+            ) -> bool;
+        }
         let ptr = window.ns_window().map_err(|e| e.to_string())?;
+        let ratio = image.map_or(0.0, |s| s.width / s.height);
         // SAFETY: creation and synchronous fold commands execute on the main thread.
-        let native = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
-        if let Some(size) = size {
-            let mut ratio = native.contentAspectRatio();
-            ratio.width = size.width;
-            ratio.height = size.height;
-            native.setContentAspectRatio(ratio);
-        } else {
-            // A zero aspect ratio can leave AppKit with invalid geometry and
-            // SIGTRAP on a later resize or display reconfiguration. Resize
-            // increments and aspect ratio are mutually exclusive constraints;
-            // unit increments restore unconstrained resizing.
-            let mut increments = native.contentResizeIncrements();
-            increments.width = 1.0;
-            increments.height = 1.0;
-            native.setContentResizeIncrements(increments);
+        if !unsafe { jajan_set_capture_resize(ptr, ratio, TOOLBAR_ROW_HEIGHT) } {
+            return Err("캡처 창 크기 조절을 설정할 수 없습니다".into());
         }
     }
     #[cfg(windows)]
-    crate::windows_window::set_image_ratio(window, size)?;
+    crate::windows_window::set_image_ratio(window, image)?;
     #[cfg(not(any(target_os = "macos", windows)))]
-    let _ = (window, size);
+    let _ = (window, image);
     Ok(())
 }
 

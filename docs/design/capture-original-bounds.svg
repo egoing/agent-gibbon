@@ -10,9 +10,9 @@
 <g fill="none" stroke="#e4be60" stroke-width="2" stroke-dasharray="6 4"><rect x="40" y="150" width="360" height="240"/><rect x="540" y="150" width="360" height="240"/></g>
 <g font-family="sans-serif" fill="#ddd" font-size="13"><text x="40" y="420">점선: 원본 캡처 영역 · 축소되며 좌우에 여백 발생</text><text x="540" y="420">이미지: 원본 영역과 일치 · 축소/이동 없음</text><text x="24" y="456">상단 작업 영역에 공간이 없으면 툴바를 이미지 아래에 배치 · 활성 2px 선은 레이아웃 밖 overlay로 유지</text></g>
 <g font-family="sans-serif" fill="#ddd">
-<text x="40" y="496" font-size="15">창 확대 후 · 세로 여백은 툴바 반대편에 배치</text>
+<text x="40" y="496" font-size="15">모서리 드래그 후 · 이미지 비율에 맞춘 높이 + 고정 툴바 높이</text>
 <text x="40" y="524" font-size="13">상단 툴바</text><text x="540" y="524" font-size="13">하단 툴바</text></g>
-<g fill="#444"><rect x="130" y="505" width="240" height="66"/><rect x="630" y="505" width="240" height="66"/></g>
-<g fill="#dfe2dd"><rect x="130" y="505" width="240" height="16"/><rect x="630" y="555" width="240" height="16"/></g>
-<g fill="#437b70"><rect x="130" y="521" width="240" height="40"/><rect x="630" y="515" width="240" height="40"/></g>
+<g fill="#444"><rect x="130" y="505" width="240" height="56"/><rect x="630" y="505" width="240" height="56"/></g>
+<g fill="#dfe2dd"><rect x="130" y="505" width="240" height="16"/><rect x="630" y="545" width="240" height="16"/></g>
+<g fill="#437b70"><rect x="130" y="521" width="240" height="40"/><rect x="630" y="505" width="240" height="40"/></g>
 </svg>
