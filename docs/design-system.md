@@ -1550,3 +1550,9 @@ macOS에서 앱 소유 메모 WebView는 기본 메모 구성의 첫 클릭 정�
 - 개발자 메뉴의 업데이트 시험은 별도 범위다. 5회 클릭 진입·업데이트 준비/설치·호환 버전 왕복·서명/플랫폼/버전 검증·캐시·수동 대기·작업 보호는 삭제 대상이 아니다. PR #276에서 분리 활성화 호출/표시와 추가 transport/worker 코드만 제거해 최신 main에 통합한다.
 - 기존 기록·사용자 데이터·cached owner 실행 파일·ticket·Mac/iMac 로컬 미커밋 변경을 자동 삭제하지 않는다. 현재 살아있는 세션이나 사용자 앱을 종료/이전하지 않으며 향후 이행·정리 정책은 장기 이슈에서 결정한다.
 - [선별 제거 보고서](verification/pty-separation-deferred-20261122.md)와 과거 [Windows 실측](verification/windows-pty-owner-release-20261121.md)을 구분한다. old8405 GUI CPU 정체는 [별도 #278](https://github.com/egoing/agent-gibbon/issues/278)이며 분리 기능과 인과 미확정이다.
+
+## Mermaid 메모
+
+본문의 `mermaid` 코드 블록은 창 너비에 맞춰 로컬 SVG 이미지로 표시한다. 그림을 펼치면 같은 위치에서 코드 원문을 편집할 수 있다. 렌더러가 오류를 반환하면 원문을 펼친다. 저장 대상은 Markdown 원문이다.
+다이어그램 시안은 [SVG](design/mermaid-note.svg)와 [PNG](design/mermaid-note.png)에서 확인할 수 있다.
+Apple Silicon Mac에서 스킬 예제의 세 노드와 두 연결선을 확인했다. [실기기 검증 기록](verification/issue314-mermaid.md).
