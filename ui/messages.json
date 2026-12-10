@@ -1824,6 +1824,16 @@
     "en": "Show progress",
     "ja": "作業の進捗表示"
   },
+  "속독": {
+    "ko": "속독",
+    "en": "Speed reading",
+    "ja": "速読"
+  },
+  "짜잔 웹창에서 한 문장부터 원문까지 단계별로 읽습니다.": {
+    "ko": "짜잔 웹창에서 한 문장부터 원문까지 단계별로 읽습니다.",
+    "en": "Expand one sentence into the full text in a Jajan web window.",
+    "ja": "Jajanのウェブウィンドウで一文から原文まで段階的に読めます。"
+  },
   "작업 공간 구성": {
     "ko": "작업 공간 구성",
     "en": "Arrange workspace",

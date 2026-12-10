@@ -20,11 +20,12 @@ struct Skill {
     description: &'static str,
     markdown: &'static str,
 }
-fn catalog() -> [Skill; 3] {
+fn catalog() -> [Skill; 4] {
     [
         Skill { id: "jajan", name: "메모 관리", description: "Jajan의 메모 생성·조회·갱신·숨기기를 사용합니다. 기존 창의 위치와 포커스, 숨김 상태를 유지합니다.", markdown: include_str!("../../.agents/skills/jajan/SKILL.md") },
         Skill { id: "jajan-progress", name: "작업 진행 표시", description: "작업 계획과 진행상황을 플로팅 체크리스트 메모로 표시합니다. 실제로 끝난 단계와 미검증 범위를 구분하며 같은 메모를 갱신합니다.", markdown: include_str!("../../bundled-skills/jajan-progress/SKILL.md") },
         Skill { id: "jajan-workspace", name: "작업 공간 구성", description: "작업에 필요한 웹·터미널·노트·캡처를 적절한 위치에 띄우고 임시 창을 정리합니다.", markdown: include_str!("../../bundled-skills/jajan-workspace/SKILL.md") },
+        Skill { id: "jajan-speed-read", name: "속독", description: "짜잔 웹창에서 한 문장부터 원문까지 단계별로 읽습니다.", markdown: include_str!("../../bundled-skills/jajan-speed-read/SKILL.md") },
     ]
 }
 fn revision() -> String {
