@@ -31,8 +31,8 @@ test('first run proposes checked startup, but reads/focus never register',async(
   assert.equal(s.calls.some(c=>c.name==='autostart_save'),false);
   await s.window.jajanAutostart.confirmWelcome();
   assert.equal(s.calls.find(c=>c.name==='autostart_save').args.enabled,true);
-  assert.match(s.elements.get('autostart-status').textContent,/허용 여부 미확인/);
-  assert.doesNotMatch(s.elements.get('autostart-status').textContent,/허용했습니다/);
+  assert.equal(s.elements.get('autostart-os-settings').hidden,false);
+  assert.equal(s.elements.get('autostart-setting').checked,true);
 });
 test('onboarding rejection is explicit Off and does not alter diagnostics',async()=>{
   const s=setup();await tick();const box=s.elements.get('autostart-welcome');
@@ -46,7 +46,7 @@ test('existing Off and OS-disabled On remain distinct after refresh/restart',asy
   assert.equal(off.elements.get('autostart-welcome').checked,false);
   const s=setup({selected:true,os_status:'requires_approval'});await tick();
   assert.equal(s.elements.get('autostart-setting').checked,true);
-  assert.match(s.elements.get('autostart-status').textContent,/비활성화/);
+  assert.equal(s.elements.get('autostart-os-settings').hidden,false);
   await s.window.jajanAutostart.refresh();
   assert.equal(s.calls.some(c=>c.name==='autostart_save'),false);
 });
@@ -69,7 +69,7 @@ test('settings changes apply immediately; OS error preserves intent and reports 
   assert.equal(box.checked,false);
   assert.equal(s.elements.get('autostart-error').hidden,false);
   assert.match(s.elements.get('autostart-error').textContent,/다를 수 있습니다/);
-  assert.match(s.elements.get('autostart-choice').textContent,/끄기/);
+  assert.equal(s.calls.find(c=>c.name==='autostart_save').args.enabled,false);
 });
 test('onboarding OS failure is returned to the global consent flow',async()=>{
   const s=setup({},true);await tick();
@@ -87,7 +87,7 @@ test('OS settings action only appears for approval-required or unconfirmed state
     const s=setup({os_status,available:os_status!=='unavailable'});await tick();
     assert.equal(s.elements.get('autostart-os-settings').hidden,!['requires_approval','registered_unknown'].includes(os_status));
     assert.equal(s.elements.get('autostart-retry').hidden,true);
-    assert.doesNotMatch(s.elements.get('autostart-status').textContent,/개발·검증 앱/);
+    assert.equal(s.elements.get('autostart-setting').disabled,os_status==='unavailable');
   }
 });
 test('failed status read exposes only retry and retry does not register',async()=>{
