@@ -354,8 +354,14 @@ mod tests {
         let journal_path = dir.path().join("transaction.json");
         write_json(&journal_path, &journal).unwrap();
         assert!(rollback(&journal_path, &mut journal).is_err());
-        assert_eq!(fs::read_to_string(&dest).unwrap(), "created after interruption");
-        assert_eq!(fs::read_to_string(backup.join("SKILL.md")).unwrap(), "original");
+        assert_eq!(
+            fs::read_to_string(&dest).unwrap(),
+            "created after interruption"
+        );
+        assert_eq!(
+            fs::read_to_string(backup.join("SKILL.md")).unwrap(),
+            "original"
+        );
         assert!(entry_exists(&journal_path).unwrap());
     }
 

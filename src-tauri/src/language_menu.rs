@@ -44,7 +44,13 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
             &Item::cut(app, Some(tr("잘라내기")))?,
             &Item::copy(app, Some(tr("복사")))?,
             &Item::paste(app, Some(tr("붙여넣기")))?,
-            &tauri::menu::MenuItem::with_id(app, "editor-paste-plain", tr("텍스트로 붙여넣기"), true, Some("CmdOrCtrl+Shift+V"))?,
+            &tauri::menu::MenuItem::with_id(
+                app,
+                "editor-paste-plain",
+                tr("텍스트로 붙여넣기"),
+                true,
+                Some("CmdOrCtrl+Shift+V"),
+            )?,
             &Item::select_all(app, Some(tr("모두 선택")))?,
         ],
     )?;

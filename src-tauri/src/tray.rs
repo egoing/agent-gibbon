@@ -317,15 +317,15 @@ pub(crate) fn sync_permission_item(
 }
 
 #[cfg(target_os = "macos")]
-fn attach_status_menu(
-    tray: &tauri::tray::TrayIcon,
-    menu: Menu<tauri::Wry>,
-) -> Result<(), String> {
+fn attach_status_menu(tray: &tauri::tray::TrayIcon, menu: Menu<tauri::Wry>) -> Result<(), String> {
     fn native(menu: &impl tauri::menu::ContextMenu) -> *mut std::ffi::c_void {
         menu.inner_context().ns_menu()
     }
     extern "C" {
-        fn jajan_attach_status_menu(item: *const objc2_app_kit::NSStatusItem, menu: *mut std::ffi::c_void);
+        fn jajan_attach_status_menu(
+            item: *const objc2_app_kit::NSStatusItem,
+            menu: *mut std::ffi::c_void,
+        );
     }
     tray.with_inner_tray_icon(move |inner| {
         let item = inner.ns_status_item().ok_or("메뉴 막대 항목이 없습니다")?;

@@ -263,13 +263,10 @@ pub fn update_blocked(app: &tauri::AppHandle) -> bool {
         return true;
     }
     #[cfg(windows)]
-    return state
-        .retiring
-        .try_lock()
-        .map_or(true, |mut pending| {
-            pending.retain(|_, signal| signal.try_recv().is_err());
-            !pending.is_empty()
-        });
+    return state.retiring.try_lock().map_or(true, |mut pending| {
+        pending.retain(|_, signal| signal.try_recv().is_err());
+        !pending.is_empty()
+    });
     #[cfg(not(windows))]
     false
 }
@@ -1125,8 +1122,7 @@ pub fn place(win: &WebviewWindow, bounds: &ImageNote) -> Result<(), String> {
     crate::sizing::set_image_toolbar_below(win, below)?;
     let bounds = image_window_bounds(bounds, position_scale, below);
     crate::sizing::manual_resize(win.clone(), win.state::<crate::sizing::Sizes>())?;
-    win.set_min_size(Some(REGION_MINIMUM))
-        .map_err(err)?;
+    win.set_min_size(Some(REGION_MINIMUM)).map_err(err)?;
     crate::sizing::constrain_image(win, bounds.width, bounds.height)?;
     set_position(win, bounds.x, bounds.y)?;
     #[cfg(windows)]
@@ -1177,8 +1173,7 @@ pub(crate) fn create_text_note(
                 .map_err(err)?
                 .insert(id.clone(), note);
             crate::sizing::manual_resize(win.clone(), win.state::<crate::sizing::Sizes>())?;
-            win.set_min_size(Some(REGION_MINIMUM))
-                .map_err(err)?;
+            win.set_min_size(Some(REGION_MINIMUM)).map_err(err)?;
             set_position(&win, bounds.x, bounds.y)?;
             #[cfg(windows)]
             crate::windows_window::set_client_rect(
