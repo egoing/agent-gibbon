@@ -10,13 +10,16 @@ function setup() {
     tagName, hidden:false, children:[], dataset:{}, parentElement:{scrollTop:0}, textContent:'',
     content:tagName === 'template' ? {textContent:'',querySelectorAll:()=>[]} : undefined,
     setAttribute(k,v) { this[k] = v; }, getAttribute(k) { return this[k]; },
-    append(x) { this.children.push(x); x.parentElement = this; },
+    append(...items) {
+      for (const item of items) { this.children.push(item); item.parentElement = this; }
+    },
+    get lastElementChild() { return this.children.at(-1); },
     insertBefore(x,next) { x.remove(); this.children.splice(next ? this.children.indexOf(next) : this.children.length,0,x); x.parentElement=this; },
     remove() { const siblings=this.parentElement.children; if(siblings?.includes(this)) siblings.splice(siblings.indexOf(this),1); },
     replaceChildren() { this.children=[]; this.textContent=''; },
     async decode() {},
     replaceWith(x) { const siblings=this.parentElement.children; siblings.splice(siblings.indexOf(this),1,x); x.parentElement=this.parentElement; },
-    querySelector(tag) { return this.children.find(x=>x.tagName===tag); },
+    querySelector(tag) { return this.children.find(x=>tag.startsWith('.') ? x.className===tag.slice(1) : x.tagName===tag); },
     contains(x) { return x===this || this.children.some(c=>c.contains(x)); }, addEventListener() {}, focus() {}
   });
   for (const id of ['notes-page','settings-page','notes-nav','settings-nav','retry','refresh','detail','list','memo-search','list-status','error','settings-privacy','settings-skills','settings-privacy-nav','settings-skills-nav','settings-appearance','settings-appearance-nav','settings-language-nav','settings-language','app-language','language-error']) elements.set(id, make());
@@ -25,7 +28,21 @@ function setup() {
   let show = async ({id,visible}) => { data = data.map(n => n.id === id ? {...n,visible} : n); return visible; };
   let readNotes = () => data.map(n => ({...n}));
   let readImage = () => 'data:image/png;base64,test';
-  const context = vm.createContext(sourceLanguageWindow({document:{getElementById:id=>elements.get(id),createElement:make,hidden:false}, window:{__TAURI__:{core:{invoke:async (name,args)=>{ calls.push(name); requests.push({name,args}); if(name==='manager_set_visibility')return show(args); if(name==='manager_notes')return readNotes(); if(name==='manager_image')return readImage(); return data; }}},addEventListener(){}},setInterval(){}}));
+  const context = vm.createContext(sourceLanguageWindow({
+    managerEditor(id, target) {
+      const body = make('div');
+      target.append(body);
+      return {
+        read() { body.innerHTML = contextRow(id).html; },
+        busy: () => false,
+        flush: async () => true,
+        dispose() {},
+      };
+    },
+    document:{getElementById:id=>elements.get(id),createElement:make,hidden:false}, window:{__TAURI__:{core:{invoke:async (name,args)=>{ calls.push(name); requests.push({name,args}); if(name==='manager_set_visibility')return show(args); if(name==='manager_notes')return readNotes(); if(name==='manager_image')return readImage(); return data; }}},addEventListener(){}},setInterval(){}}));
+  function contextRow(id) {
+    return vm.runInContext('Array.from(notes.values())', context).find(row => row.id === id);
+  }
   vm.runInContext(source,context);
   return { elements, calls, requests, setShow:fn=>{show=fn;}, setReadNotes:fn=>{readNotes=fn;}, setReadImage:fn=>{readImage=fn;}, run:code=>vm.runInContext(code,context), setData:value=>{data=value;} };
 }
@@ -174,8 +191,8 @@ test('More destination returns from Settings to the full list without type prefi
   app.run('window.jajanShowNotes()'); await tick();
   assert.equal(app.elements.get('notes-page').hidden,false);
   assert.equal(app.elements.get('list').children.length,31);
-  assert.equal(app.elements.get('list').children[0].textContent,'제목 0');
-  assert.equal(app.elements.get('list').children[30].textContent,'제목 30');
+  assert.equal(app.elements.get('list').children[0].querySelector('.row-name').textContent,'제목 0');
+  assert.equal(app.elements.get('list').children[30].querySelector('.row-name').textContent,'제목 30');
 });
 
 
@@ -184,7 +201,7 @@ test('retired agent records cannot appear in the manager list', async () => {
   app.setData([{id:'agent-123',title:'이전 에이전트',kind:'agent'}, {id:'terminal-456',title:'터미널',kind:'terminal'}]);
   await app.run('refresh(true)');
   assert.equal(app.elements.get('list').children.length,1);
-  assert.equal(app.elements.get('list').children[0].textContent,'터미널');
+  assert.equal(app.elements.get('list').children[0].querySelector('.row-name').textContent,'터미널');
 });
 
 test('body tokens support partial responses and recover from an unknown token', async () => {
@@ -252,8 +269,8 @@ test('web rows keep their session id across Welcome and navigation and send type
   app.setData([{ ...row, title: address }]); await app.run('refresh()');
   const [button] = app.elements.get('list').children;
   assert.equal(button['aria-current'], 'true');
-  assert.equal(button.children[0].textContent, Array.from(address).slice(0, 30).join(''));
-  assert.equal(button.children[1].textContent, '웹');
+  assert.equal(button.querySelector('.row-name').textContent, address);
+  assert.equal(button.children[0]['aria-label'], '웹');
   assert.equal(button.title, address);
   const [, heading, kind] = app.elements.get('detail').children;
   assert.equal(heading.textContent, address);

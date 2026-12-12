@@ -40,9 +40,9 @@ test('unfinished notice disables optional sharing but still allows terms-only us
 });
 test('stored decline stays declined and settings withdrawal is an explicit false',async()=>{
  const s=setup({terms_accepted:true,sharing:true,notice_ready:true});await tick();
- s.elements.get('privacy-setting-share').checked=false;await s.elements.get('privacy-save').onclick();
+ s.elements.get('privacy-setting-share').checked=false;await s.elements.get('privacy-setting-share').listeners.change();
  assert.equal(s.calls.find(c=>c.name==='privacy_save').args.shareDiagnostics,false);
- assert.equal(s.elements.get('privacy-setting-share').checked,false);assert.match(s.elements.get('privacy-save-result').textContent,/applies now/);
+ assert.equal(s.elements.get('privacy-setting-share').checked,false);assert.equal(s.elements.get('privacy-sharing-status').textContent,'Not sharing');
 });
 test('unreadable status fails closed; legal documents remain local',async()=>{
  const failed=setup(undefined,true);await tick();assert.equal(failed.elements.get('privacy-continue').disabled,true);assert.equal(failed.window.jajanPrivacy.accepted(),false);assert.equal(failed.elements.get('manager-navigation').hidden,true);
@@ -56,14 +56,13 @@ test('turning sharing off submits withdrawal without another Save click',async()
  assert.equal(s.calls.find(c=>c.name==='privacy_save').args.shareDiagnostics,false);
 });
 
-test('published notice offers unchecked opt-in; settings only enable after explicit save',async()=>{
+test('published notice offers unchecked opt-in; changing the checkbox saves once',async()=>{
  const s=setup({terms_accepted:true,allowed:false,sharing:false,notice_ready:true});await tick();const e=s.elements;
  assert.equal(e.get('privacy-setting-share').disabled,false);
  assert.equal(e.get('privacy-setting-share').checked,false);
  assert.equal(e.get('privacy-settings-draft').hidden,true);
  e.get('privacy-setting-share').checked=true;e.get('privacy-setting-share').listeners.change();await tick();
- assert.equal(s.calls.filter(c=>c.name==='privacy_save').length,0);
- await e.get('privacy-save').onclick();
+ assert.equal(s.calls.filter(c=>c.name==='privacy_save').length,1);
  assert.equal(s.calls.find(c=>c.name==='privacy_save').args.shareDiagnostics,true);
 });
 
@@ -74,16 +73,17 @@ test('development terms skip opens navigation without accepting terms or sharing
  assert.equal(e.get('manager-navigation').hidden,false);
  assert.equal(e.get('privacy-terms').checked,false);
  assert.equal(e.get('privacy-setting-share').checked,false);
- await e.get('privacy-save').onclick();
+ await e.get('privacy-setting-share').listeners.change();
  assert.equal(s.calls.filter(c=>c.name==='privacy_save').length,0);
 });
 
 test('first diagnostic opt-in after a development skip still requires explicit terms',async()=>{
  const s=setup({terms_accepted:false,terms_skipped:true,allowed:false,sharing:false,notice_ready:true});await tick();const e=s.elements;
- e.get('privacy-setting-share').checked=true;await e.get('privacy-save').onclick();
- assert.equal(e.get('privacy-welcome').hidden,false);
+ e.get('privacy-setting-share').checked=true;await e.get('privacy-setting-share').listeners.change();
+ assert.equal(e.get('privacy-setting-share').disabled,true);
+ assert.equal(e.get('privacy-settings-terms-required').hidden,false);
  assert.equal(e.get('privacy-terms').checked,false);
- assert.equal(e.get('privacy-share').checked,true);
+ e.get('privacy-share').checked=true;
  await e.get('privacy-continue').onclick();
  assert.equal(s.calls.filter(c=>c.name==='privacy_save').length,0);
  e.get('privacy-terms').checked=true;await e.get('privacy-continue').onclick();
