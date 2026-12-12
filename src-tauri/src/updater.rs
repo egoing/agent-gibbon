@@ -1486,7 +1486,10 @@ mod tests {
             assert_eq!(actual, manual);
             assert_eq!(InstallRequest::Background.accepts_package(actual), !manual);
             assert_eq!(InstallRequest::User.accepts_package(actual), !manual);
-            assert_eq!(InstallRequest::DeveloperTest.accepts_package(actual), manual);
+            assert_eq!(
+                InstallRequest::DeveloperTest.accepts_package(actual),
+                manual
+            );
         }
         assert!(cache_manual_test(&json!({"_jajan_install_policy":"unknown"})).is_err());
         assert!(cache_manual_test(&json!({"_jajan_install_policy":null})).is_err());

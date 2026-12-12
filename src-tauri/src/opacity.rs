@@ -339,9 +339,7 @@ mod tests {
 // An explicit wheel choice controls idle alpha. Pointer contact temporarily
 // restores full opacity without changing the stored choice or note document.
 use serde::{Deserialize, Serialize};
-use std::{
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Choice {

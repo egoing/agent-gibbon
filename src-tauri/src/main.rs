@@ -203,7 +203,10 @@ fn sync_opacity(window: tauri::WebviewWindow) -> Result<f64, String> {
         #[cfg(not(any(target_os = "macos", windows)))]
         return Ok(1.0);
     }
-    if matches!(window.label(), manager::LABEL | capture::PERMISSION_GUIDE_LABEL) {
+    if matches!(
+        window.label(),
+        manager::LABEL | capture::PERMISSION_GUIDE_LABEL
+    ) {
         #[cfg(target_os = "macos")]
         window
             .state::<opacity::Fades>()
@@ -358,7 +361,8 @@ fn save_note(
     if note.capture.is_some() {
         return Err("텍스트 메모가 아닙니다".into());
     }
-    app.state::<storage::Store>().save_edit(&id, note, markdown, expected_revision)?;
+    app.state::<storage::Store>()
+        .save_edit(&id, note, markdown, expected_revision)?;
     note.local_mutation = local_trace::current();
     let note = note.clone();
     drop(notes);
@@ -809,7 +813,10 @@ fn serve(endpoint: ipc::Endpoint, initial_open: bool) -> Result<(), String> {
         })
         .on_menu_event(|app, event| {
             if event.id().as_ref() == "editor-paste-plain" {
-                if let Some(window) = app.get_focused_window().and_then(|w| app.get_webview_window(w.label())) {
+                if let Some(window) = app
+                    .get_focused_window()
+                    .and_then(|w| app.get_webview_window(w.label()))
+                {
                     let _ = window.eval("window.dispatchEvent(new Event('jajan-paste-plain'))");
                 }
             }
