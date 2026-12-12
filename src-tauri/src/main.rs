@@ -177,9 +177,7 @@ fn sync_pointer(window: &tauri::WebviewWindow) -> Result<bool, String> {
 // Called by synchronous commands and the IPC main-thread handler only.
 #[tauri::command]
 fn sync_opacity(window: tauri::WebviewWindow) -> Result<f64, String> {
-    if layout::overview::protects(&window)
-        || matches!(window.label(), "memo-backdrop" | "memo-overview")
-    {
+    if layout::overview::protects(&window) || layout::overview::is_surface(window.label()) {
         sync_pointer(&window)?;
         #[cfg(any(target_os = "macos", windows))]
         window

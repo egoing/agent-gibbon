@@ -195,7 +195,9 @@ pub fn language_save(window: tauri::WebviewWindow, choice: Choice) -> Result<App
             "permission-guide" => tr("Jajan 권한 설정").into(),
             "relation-settings" => tr("메모 연결 설정").into(),
             "layout-undo" => tr("정렬 취소하기").into(),
-            "memo-backdrop" => format!("{instance} — {}", tr("메모 배경")),
+            label if crate::layout::overview::is_backdrop(label) => {
+                format!("{instance} — {}", tr("메모 배경"))
+            }
             "memo-overview" => format!("{instance} — {}", tr("메모 모아보기")),
             "direction-guide" => format!("{instance} — {}", tr("방향 안내")),
             "updater-notice" => tr("Jajan · 업데이트").into(),
