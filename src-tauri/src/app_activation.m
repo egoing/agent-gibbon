@@ -277,9 +277,19 @@ void jajan_activation_install(void (*callback)(void)) {
 // Give only the close button AppKit's delayed-ordering first-mouse contract.
 @interface JajanCloseHitView : NSView
 @property(nonatomic, weak) WKWebView *web;
+@property(nonatomic) NSRect buttonRect;
+- (void)syncFrame:(NSNotification *)notification;
 @end
 
 @implementation JajanCloseHitView
+- (void)syncFrame:(NSNotification *)notification {
+    WKWebView *web = self.web;
+    NSWindow *memo = web.window;
+    if (!memo) return;
+    NSRect rect = self.buttonRect;
+    if (!web.flipped) rect.origin.y = NSHeight(web.bounds) - NSMaxY(rect);
+    [self.window setFrame:[memo convertRectToScreen:[web convertRect:rect toView:nil]] display:NO];
+}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (BOOL)shouldDelayWindowOrderingForEvent:(NSEvent *)event { return YES; }
 - (void)mouseDown:(NSEvent *)event { [NSApp preventWindowOrdering]; }
@@ -292,12 +302,33 @@ void jajan_activation_install(void (*callback)(void)) {
 void jajan_close_hit_rect(void *pointer, double x, double y, double width, double height) {
     WKWebView *web = (__bridge WKWebView *)pointer;
     static char key;
-    JajanCloseHitView *hit = objc_getAssociatedObject(web, &key);
-    if (!hit) {
-        hit = [[JajanCloseHitView alloc] initWithFrame:NSZeroRect];
+    NSWindow *memo = web.window;
+    if (!memo) return;
+    NSPanel *panel = objc_getAssociatedObject(web, &key);
+    if (!panel) {
+        // Only the close button receives clicks without activating the app.
+        panel = [[NSPanel alloc] initWithContentRect:NSZeroRect
+            styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+            backing:NSBackingStoreBuffered defer:NO];
+        panel.opaque = NO;
+        panel.backgroundColor = [NSColor colorWithWhite:0 alpha:0.01];
+        panel.hasShadow = NO;
+        panel.hidesOnDeactivate = NO;
+        panel.releasedWhenClosed = NO;
+        panel.animationBehavior = NSWindowAnimationBehaviorNone;
+        JajanCloseHitView *hit = [[JajanCloseHitView alloc] initWithFrame:NSZeroRect];
         hit.web = web;
-        [web addSubview:hit positioned:NSWindowAbove relativeTo:nil];
-        objc_setAssociatedObject(web, &key, hit, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        panel.contentView = hit;
+        for (NSNotificationName name in @[NSWindowDidResizeNotification, NSWindowDidMoveNotification,
+                                          NSViewFrameDidChangeNotification]) {
+            id object = [name isEqualToString:NSViewFrameDidChangeNotification] ? (id)web : memo;
+            [NSNotificationCenter.defaultCenter addObserver:hit selector:@selector(syncFrame:)
+                name:name object:object];
+        }
+        objc_setAssociatedObject(web, &key, panel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    hit.frame = NSMakeRect(x, web.flipped ? y : NSHeight(web.bounds) - y - height, width, height);
+    JajanCloseHitView *hit = (JajanCloseHitView *)panel.contentView;
+    hit.buttonRect = NSMakeRect(x, y, width, height);
+    if (panel.parentWindow != memo) [memo addChildWindow:panel ordered:NSWindowAbove];
+    [hit syncFrame:nil];
 }
