@@ -257,18 +257,15 @@ fn launch(app: &tauri::AppHandle, mode: SelectionMode, generation: u64) {
 }
 pub fn update_blocked(app: &tauri::AppHandle) -> bool {
     let state = app.state::<Captures>();
-    if LAUNCH_QUEUED.load(Ordering::Acquire)
-        || state.screens.lock().map(|s| !s.is_empty()).unwrap_or(true)
-    {
-        return true;
-    }
+    let capturing = LAUNCH_QUEUED.load(Ordering::Acquire)
+        || state.screens.lock().map(|s| !s.is_empty()).unwrap_or(true);
     #[cfg(windows)]
-    return state.retiring.try_lock().map_or(true, |mut pending| {
-        pending.retain(|_, signal| signal.try_recv().is_err());
-        !pending.is_empty()
-    });
-    #[cfg(not(windows))]
-    false
+    let capturing = capturing
+        || state.retiring.try_lock().map_or(true, |mut pending| {
+            pending.retain(|_, signal| signal.try_recv().is_err());
+            !pending.is_empty()
+        });
+    capturing
 }
 pub fn active(app: &tauri::AppHandle) -> bool {
     app.state::<Captures>()
