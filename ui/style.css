@@ -79,7 +79,8 @@ body.folded #fold-toggle svg { transform: none; }
 /* Image geometry is the window geometry: chrome never participates in layout. */
 body.image-note:not(.folded) #viewport { position: absolute; inset: 0; padding: 0; overflow: hidden; }
 body.image-note:not(.folded) #content { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
-body.image-note #content img { display: block; width: 100%; height: 100%; object-fit: contain; }
+body.image-note #content img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center top; }
+body.image-note.capture-toolbar-below #content img { object-position: center bottom; }
 body.image-note :is(#font-size, #save) { display: none; }
 
 /* Shared compact chrome is independent of content font size. */

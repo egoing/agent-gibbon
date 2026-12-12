@@ -1362,6 +1362,7 @@ macOS가 설정 열기 요청을 받아들이면 현재 화면 하단에 별도 
 ### #176 사용자 검수 반영 — 2026-11-15
 
 - 캡처 시 선택한 영역은 이미지 자체의 원본 표시 영역이다. 최초 배치에서 이미지의 위치·크기를 유지하고, native 창만 툴바 높이 22 논리 px만큼 확장한다. 위쪽 공간이 있으면 창을 위로 확장하고 작업 영역 상단에 가까우면 툴바를 이미지 아래에 둔다. Windows에서는 물리 원점과 논리 크기를 구분해 위치 오프셋에 모니터 배율을 적용한다. 크기 설정 뒤 위치를 다시 지정해 OS 크기 보정으로 생기는 이동을 줄인다. 실제 OS 보정과 혼합 배율 모니터의 최종 좌표는 native 미검증이다.
+- 캡처 창의 가장자리나 모서리를 끌면 이미지 영역만 원본 비율로 확대·축소하고 창 높이에는 고정 툴바 22px를 더한다. 이미지와 툴바를 합친 높이를 비례 확대해서 생기는 상하 여백을 없앤다. [#315 실기기 검증](verification/issue315/report.md)
 - 이미지 표면의 투명 1px border는 제거하여 이미지 외부의 레이아웃 여백을 없앤다. 활성 상태의 2px 선은 기존 viewport overlay로 유지하고 레이아웃에 참여하지 않는다. 원본 파일·복사 바이트는 변경하지 않는다. 이미지 비율을 강제로 늘리거나 자르지 않으며, 사용자가 이후 창 크기를 바꿨을 때의 contain 동작은 유지한다. 전체 화면을 채운 캡처처럼 위아래 모두 추가 공간이 없는 경우 툴바까지 화면 안에 들어감을 보장하지 않는다.
 - 터미널 Welcome도 텍스트 메모의 동일한 overlay scrollbar 구현을 사용한다. 3px 표시·12px hover hit area·최소 24px thumb·1초 표시/160ms fade·키보드/휠/드래그·forced-colors native fallback을 공유한다. 긴 명령 미리보기는 별도 scrollbar 대신 Welcome 본문과 함께 스크롤한다. PTY 실행 시 Welcome thumb를 숨긴다.
 - Welcome에서 창 제목 변경 details/form과 이벤트를 제거한다. 기존에 저장한 제목과 관리 창의 다른 기능은 변경하지 않는다.
@@ -1550,3 +1551,9 @@ macOS에서 앱 소유 메모 WebView는 기본 메모 구성의 첫 클릭 정�
 - 개발자 메뉴의 업데이트 시험은 별도 범위다. 5회 클릭 진입·업데이트 준비/설치·호환 버전 왕복·서명/플랫폼/버전 검증·캐시·수동 대기·작업 보호는 삭제 대상이 아니다. PR #276에서 분리 활성화 호출/표시와 추가 transport/worker 코드만 제거해 최신 main에 통합한다.
 - 기존 기록·사용자 데이터·cached owner 실행 파일·ticket·Mac/iMac 로컬 미커밋 변경을 자동 삭제하지 않는다. 현재 살아있는 세션이나 사용자 앱을 종료/이전하지 않으며 향후 이행·정리 정책은 장기 이슈에서 결정한다.
 - [선별 제거 보고서](verification/pty-separation-deferred-20261122.md)와 과거 [Windows 실측](verification/windows-pty-owner-release-20261121.md)을 구분한다. old8405 GUI CPU 정체는 [별도 #278](https://github.com/egoing/agent-gibbon/issues/278)이며 분리 기능과 인과 미확정이다.
+
+## Mermaid 메모
+
+본문의 `mermaid` 코드 블록은 창 너비에 맞춰 로컬 SVG 이미지로 표시한다. 그림을 펼치면 같은 위치에서 코드 원문을 편집할 수 있다. 렌더러가 오류를 반환하면 원문을 펼친다. 저장 대상은 Markdown 원문이다.
+다이어그램 시안은 [SVG](design/mermaid-note.svg)와 [PNG](design/mermaid-note.png)에서 확인할 수 있다.
+Apple Silicon Mac에서 스킬 예제의 세 노드와 두 연결선을 확인했다. [실기기 검증 기록](verification/issue314-mermaid.md).

@@ -46,8 +46,10 @@ fn main() {
         println!("cargo:rerun-if-changed=src/capture/visibility.m");
         cc::Build::new()
             .file("src/capture/visibility.m")
+            .file("src/capture/resize.m")
             .flag("-fobjc-arc")
             .compile("capture_visibility");
+        println!("cargo:rerun-if-changed=src/capture/resize.m");
         println!("cargo:rerun-if-changed=src/tray/status_item.m");
         println!("cargo:rerun-if-changed=src/permission_panel.m");
         println!("cargo:rerun-if-changed=src/layout/app_windows.m");
