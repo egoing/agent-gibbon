@@ -76,7 +76,7 @@ impl RememberedLayout {
 struct Session {
     id: u32,
     paused_capture: Option<u64>,
-    work: Destination,
+    areas: Vec<Destination>,
     originals: BTreeMap<String, Original>,
 }
 
@@ -116,63 +116,93 @@ fn error(e: impl std::fmt::Display) -> String {
 
 pub(crate) fn install(app: &tauri::AppHandle) -> Result<(), String> {
     app.manage(Overview::default());
-    for (label, title) in [(BACKDROP, "메모 배경"), (CONTROLS, "메모 모아보기")] {
-        if app.get_webview_window(label).is_some() {
-            continue;
-        }
-        crate::focus::remember(app, label);
-        let builder =
-            WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("{label}.html").into()))
-                .title(format!(
-                    "{} — {}",
-                    crate::instance::current().title(),
-                    crate::language::tr(title)
-                ))
-                .inner_size(BAR_WIDTH, BAR_HEIGHT)
-                .visible(false)
-                .focused(false)
-                .focusable(label == CONTROLS)
-                .accept_first_mouse(true)
-                .always_on_top(label == CONTROLS)
-                .skip_taskbar(true)
-                .transparent(true)
-                .shadow(false)
-                .decorations(false)
-                .resizable(false);
-        let builder = if label == BACKDROP {
-            builder
-                .background_color(tauri::window::Color(0, 0, 0, 0))
-                .on_page_load(|window, event| {
-                    if event.event() == tauri::webview::PageLoadEvent::Finished {
-                        let app = window.app_handle().clone();
-                        let _ = window.clone().run_on_main_thread(move || {
-                            // A new document starts transparent. Recover a show that targeted
-                            // the previous document only while this visit is still visible.
-                            if window.is_visible().unwrap_or(false) && active(&app) {
-                                if let Err(e) = set_backdrop_visible(&window, true) {
-                                    eprintln!("모아보기 배경 표시 실패: {e}");
-                                }
-                            }
-                        });
-                    }
-                })
-        } else {
-            builder
-        };
-        let window = builder.build().map_err(error)?;
-        #[cfg(any(target_os = "macos", windows))]
-        crate::focus::restore(&window);
-        let app = app.clone();
-        window.on_window_event(move |event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                if let Err(e) = leave(&app) {
-                    eprintln!("메모 보기 종료 실패: {e}");
-                }
-            }
-        });
-    }
+    surface(app, BACKDROP, "메모 배경")?;
+    surface(app, CONTROLS, "메모 모아보기")?;
     Ok(())
+}
+
+fn surface(app: &tauri::AppHandle, label: &str, title: &str) -> Result<WebviewWindow, String> {
+    if let Some(window) = app.get_webview_window(label) {
+        return Ok(window);
+    }
+    crate::focus::remember(app, label);
+    let builder = WebviewWindowBuilder::new(
+        app,
+        label,
+        WebviewUrl::App(
+            format!(
+                "{}.html",
+                if is_backdrop(label) {
+                    BACKDROP
+                } else {
+                    CONTROLS
+                }
+            )
+            .into(),
+        ),
+    )
+    .title(format!(
+        "{} — {}",
+        crate::instance::current().title(),
+        crate::language::tr(title)
+    ))
+    .inner_size(BAR_WIDTH, BAR_HEIGHT)
+    .visible(false)
+    .focused(false)
+    .focusable(label == CONTROLS)
+    .accept_first_mouse(true)
+    .always_on_top(label == CONTROLS)
+    .skip_taskbar(true)
+    .transparent(true)
+    .shadow(false)
+    .decorations(false)
+    .resizable(false);
+    let builder = if is_backdrop(label) {
+        builder
+            .background_color(tauri::window::Color(0, 0, 0, 0))
+            .on_page_load(|window, event| {
+                if event.event() == tauri::webview::PageLoadEvent::Finished {
+                    let app = window.app_handle().clone();
+                    let _ = window.clone().run_on_main_thread(move || {
+                        // A new document starts transparent. Recover a show that targeted
+                        // the previous document only while this visit is still visible.
+                        if window.is_visible().unwrap_or(false) && active(&app) {
+                            if let Err(e) = set_backdrop_visible(&window, true) {
+                                eprintln!("모아보기 배경 표시 실패: {e}");
+                            }
+                        }
+                    });
+                }
+            })
+    } else {
+        builder
+    };
+    let window = builder.build().map_err(error)?;
+    #[cfg(any(target_os = "macos", windows))]
+    crate::focus::restore(&window);
+    let app = app.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            if let Err(e) = leave(&app) {
+                eprintln!("메모 보기 종료 실패: {e}");
+            }
+        }
+    });
+    Ok(window)
+}
+
+fn backdrops(app: &tauri::AppHandle, count: usize) -> Result<Vec<WebviewWindow>, String> {
+    (0..count)
+        .map(|index| {
+            let label = if index == 0 {
+                BACKDROP.to_owned()
+            } else {
+                format!("{BACKDROP}-{index}")
+            };
+            surface(app, &label, "메모 배경")
+        })
+        .collect()
 }
 
 fn utility(app: &tauri::AppHandle, label: &str) -> Result<WebviewWindow, String> {
@@ -221,15 +251,26 @@ pub(crate) fn enter(app: &tauri::AppHandle, monitor: tauri::Monitor) -> Result<(
     if windows.is_empty() {
         return Ok(());
     }
-    let backdrop = utility(app, BACKDROP)?;
     let controls = utility(app, CONTROLS)?;
-    let scale = monitor.scale_factor();
-    let work = monitor.work_area();
-    let screens = backdrop.available_monitors().unwrap_or_default();
+    let primary = app.primary_monitor().map_err(error)?.unwrap_or(monitor);
+    let mut screens = app.available_monitors().map_err(error)?;
+    screens.retain(|screen| !same_screen(screen, &primary));
+    screens.insert(0, primary.clone());
+    let areas: Vec<_> = screens
+        .iter()
+        .map(|screen| Destination {
+            position: screen.work_area().position,
+            size: screen.work_area().size,
+            scale: screen.scale_factor(),
+        })
+        .collect();
+    let backdrops = backdrops(app, areas.len())?;
+    let work = areas[0];
+    let scale = work.scale;
     let previous = state.remembered.lock().unwrap().clone();
     let remembered = previous
         .as_ref()
-        .filter(|layout| layout.compatible(&monitor, &screens));
+        .filter(|layout| layout.compatible(&primary, &screens));
     let mut originals = BTreeMap::new();
     for window in &windows {
         let host = host_identity(window);
@@ -257,14 +298,9 @@ pub(crate) fn enter(app: &tauri::AppHandle, monitor: tauri::Monitor) -> Result<(
         .wrapping_add(1);
     let mut repositioned = Vec::new();
     let show = (|| -> Result<(), String> {
-        entrance::place(
-            &backdrop,
-            Destination {
-                position: work.position,
-                size: work.size,
-                scale,
-            },
-        )?;
+        for (backdrop, area) in backdrops.iter().zip(&areas) {
+            entrance::place(backdrop, *area)?;
+        }
         controls
             .set_position(tauri::PhysicalPosition::new(
                 (f64::from(work.position.x) + (f64::from(work.size.width) - BAR_WIDTH * scale) / 2.)
@@ -283,7 +319,9 @@ pub(crate) fn enter(app: &tauri::AppHandle, monitor: tauri::Monitor) -> Result<(
             panel.hide().map_err(error)?;
         }
         app.state::<Undo>().0.lock().unwrap().take();
-        crate::stash::show_frame(&backdrop)?;
+        for backdrop in &backdrops {
+            crate::stash::show_frame(backdrop)?;
+        }
 
         for window in &windows {
             cancel_pending_placement(window)?;
@@ -301,7 +339,9 @@ pub(crate) fn enter(app: &tauri::AppHandle, monitor: tauri::Monitor) -> Result<(
     })();
     if let Err(e) = show {
         let _ = controls.hide();
-        let _ = hide_backdrop(&backdrop);
+        for backdrop in &backdrops {
+            let _ = hide_backdrop(backdrop);
+        }
         for (window, frame) in repositioned {
             if let Err(rollback) = entrance::place(window, frame) {
                 eprintln!("모아보기 진입 위치 복구 실패: {rollback}");
@@ -312,16 +352,14 @@ pub(crate) fn enter(app: &tauri::AppHandle, monitor: tauri::Monitor) -> Result<(
     *state.session.lock().unwrap() = Some(Session {
         id,
         paused_capture: None,
-        work: Destination {
-            position: work.position,
-            size: work.size,
-            scale,
-        },
+        areas,
         originals,
     });
-    if let Err(e) = set_backdrop_visible(&backdrop, true) {
-        finish_visit(app, id, false)?;
-        return Err(e);
+    for backdrop in &backdrops {
+        if let Err(e) = set_backdrop_visible(backdrop, true) {
+            finish_visit(app, id, false)?;
+            return Err(e);
+        }
     }
     crate::relation_prototype::focus_changed();
     // Clear pending idle fades only after the visit owns every participating host.
@@ -336,16 +374,60 @@ fn arrange_session(app: &tauri::AppHandle, session: &Session) -> Result<(), Stri
         .into_iter()
         .filter(|w| session.originals.contains_key(w.label()))
         .collect::<Vec<_>>();
-    let work = session.work;
-    let scale = work.scale;
-    let mut area = native_rect(work.position, work.size, scale);
-    area.height -= ((BAR_HEIGHT + 16.) * scale / unit(scale)).ceil() as i64;
-    let frames = planned_frames(&windows, area, scale, Arrangement::Grid)?;
+    let mut moves = Vec::new();
+    for (index, work) in session.areas.iter().enumerate() {
+        let remaining = &windows[moves.len()..];
+        if remaining.is_empty() {
+            break;
+        }
+        let scale = work.scale;
+        let mut area = native_rect(work.position, work.size, scale);
+        if index == 0 {
+            area.height -= ((BAR_HEIGHT + 16.) * scale / unit(scale)).ceil() as i64;
+        }
+        let plan = |count| planned_frames(&remaining[..count], area, scale, Arrangement::Grid);
+        let frames = if let Some(frames) = plan(remaining.len())? {
+            frames
+        } else {
+            // A feasible grid for a prefix also fits every shorter prefix.
+            let mut low = 0;
+            let mut high = remaining.len();
+            let mut best = Vec::new();
+            while high - low > 1 {
+                let mid = low + (high - low) / 2;
+                if let Some(frames) = plan(mid)? {
+                    low = mid;
+                    best = frames;
+                } else {
+                    high = mid;
+                }
+            }
+            best
+        };
+        moves.extend(remaining.iter().zip(frames).map(|(window, rect)| HostMove {
+            window: window.clone(),
+            rect,
+            scale,
+            work_y: work.position.y,
+        }));
+    }
+    if moves.len() != windows.len() {
+        return Err("메모 크기를 유지하며 배치할 공간이 부족합니다".into());
+    }
     let before = windows
         .iter()
         .map(current_frame)
         .collect::<Result<Vec<_>, _>>()?;
-    if let Err(e) = move_hosts(app, &windows, frames, scale, work.position.y) {
+    let result = moves.into_iter().try_for_each(|movement| {
+        move_host(
+            app,
+            &movement.window,
+            movement.rect,
+            movement.scale,
+            movement.work_y,
+        )
+    });
+    if let Err(e) = result {
         for (window, frame) in windows.iter().zip(before) {
             cancel_pending_placement(window)?;
             entrance::place(window, frame)?;
@@ -414,7 +496,13 @@ fn close(app: &tauri::AppHandle, session: &Session, animate: bool) -> Result<(),
             )?;
         }
     }
-    hide_backdrop(&utility(app, BACKDROP)?)?;
+    for backdrop in app
+        .webview_windows()
+        .into_values()
+        .filter(|w| is_backdrop(w.label()))
+    {
+        hide_backdrop(&backdrop)?;
+    }
     utility(app, CONTROLS)?.hide().map_err(error)?;
     Ok(())
 }
@@ -433,12 +521,12 @@ pub(crate) fn overview_action(
     action: Action,
     generation: u32,
 ) -> Result<(), String> {
-    let source = if matches!(action, Action::ClearFocus) {
-        BACKDROP
+    let allowed = if matches!(action, Action::ClearFocus) {
+        is_backdrop(window.label())
     } else {
-        CONTROLS
+        window.label() == CONTROLS
     };
-    if window.label() != source {
+    if !allowed {
         return Err("메모 모아보기에서만 실행할 수 있습니다".into());
     }
     let app = window.app_handle();
@@ -492,7 +580,7 @@ fn remember_layout(app: &tauri::AppHandle, session: &Session) -> Result<Remember
         }
     }
     Ok(RememberedLayout {
-        work: session.work,
+        work: session.areas[0],
         screens,
         frames,
     })
@@ -523,8 +611,15 @@ fn finish_visit(app: &tauri::AppHandle, generation: u32, animate: bool) -> Resul
     Ok(())
 }
 
+pub(crate) fn is_backdrop(label: &str) -> bool {
+    label == BACKDROP
+        || label
+            .strip_prefix("memo-backdrop-")
+            .is_some_and(|n| n.parse::<usize>().is_ok())
+}
+
 pub(crate) fn is_surface(label: &str) -> bool {
-    matches!(label, BACKDROP | CONTROLS)
+    label == CONTROLS || is_backdrop(label)
 }
 
 // Only the visit suspended by this selection may display its surfaces again.
@@ -579,7 +674,7 @@ mod tests {
         Session {
             id,
             paused_capture: None,
-            work: frame,
+            areas: vec![frame],
             originals: BTreeMap::from([(
                 "note-example".into(),
                 Original {

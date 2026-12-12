@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1195" height="340" viewBox="0 0 1195 340" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1195" height="478" viewBox="0 0 1195 478" role="img" aria-labelledby="title desc">
   <title id="title">메모 모아보기의 진입·자동 정렬·닫기·다시 열기</title>
-  <desc id="desc">위 제스처는 네 메모 뒤에 배경을 표시한다. 자동 정렬 때 텍스트 메모의 크기는 유지된다. 빈 배경 클릭은 메모 포커스를 해제한다. 수동 이동 뒤 닫으면 진입 직전의 각 창 위치와 크기로 돌아간다. 다시 열면 마지막 모아보기 배치를 복원한다. 이미지 캡처를 시작하면 배경과 버튼을 숨기고 선택 완료나 취소 후 같은 모아보기를 다시 표시한다.</desc>
+  <desc id="desc">위 제스처는 모든 화면의 네 메모 뒤에 배경을 표시한다. 버튼은 주 모니터에만 두고 보조 화면은 주 모니터 정렬 공간이 부족할 때 순서대로 채운다. 자동 정렬 때 텍스트 메모의 크기는 유지된다. 빈 배경 클릭은 메모 포커스를 해제한다. 수동 이동 뒤 닫으면 진입 직전의 각 창 위치와 크기로 돌아간다. 다시 열면 마지막 모아보기 배치를 복원한다. 이미지 캡처를 시작하면 배경과 버튼을 숨기고 선택 완료나 취소 후 같은 모아보기를 다시 표시한다.</desc>
   <defs>
     <g id="original" fill="#fff3ce" stroke="#837859">
       <rect x="12" y="46" width="80" height="42"/><rect x="120" y="18" width="66" height="52"/>
@@ -19,7 +19,7 @@
       </g><use href="#controls"/>
     </g>
   </defs>
-  <rect width="1195" height="340" fill="white"/>
+  <rect width="1195" height="478" fill="white"/>
   <g font-family="sans-serif" fill="#24313c">
     <text x="24" y="32" font-size="21">메모 모아보기</text>
     <g font-size="15">
@@ -41,5 +41,13 @@
     <use href="#arranged" transform="translate(909 75)"/>
     <text x="24" y="304" font-size="13">검정 배경막 0 → 84% · 160ms (동작 줄이기 시 즉시)　|　빈 배경 클릭 → 메모 포커스 해제 · 연결선 유지</text>
     <text x="24" y="328" font-size="13">Ctrl+Shift+1 또는 이미지 캡처 메뉴 → 배경과 버튼을 숨긴 뒤 촬영　|　영역 선택 완료·취소 → 같은 모아보기 재표시</text>
+    <text x="24" y="362" font-size="15">다중 모니터 · 주 모니터부터 채우고 보조 화면으로 이어서 배치</text>
+    <use href="#arranged" transform="translate(24 373) scale(.44)"/>
+    <g transform="translate(152 373) scale(.44)">
+      <rect width="262" height="208" rx="6" fill="#000" fill-opacity=".84" stroke="#85919b"/>
+      <rect x="18" y="18" width="80" height="42" fill="#fff3ce" stroke="#837859"/>
+    </g>
+    <text x="280" y="412" font-size="13">주 모니터에만 자동 정렬·닫기 표시</text>
+    <text x="280" y="437" font-size="13">전체 공간이 부족하면 정렬 전 배치를 유지하고 메시지를 표시</text>
   </g>
 </svg>

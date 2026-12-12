@@ -460,12 +460,12 @@ fn arrangement_rects(
     images: &[Option<tauri::LogicalSize<f64>>],
     viewports: &[bool],
     fixed: &[bool],
-) -> Result<Vec<Rect>, String> {
+) -> Option<Vec<Rect>> {
     if specs.is_empty() {
-        return Ok(Vec::new());
+        return Some(Vec::new());
     }
     if area.width <= 0 || area.height <= 0 {
-        return Err("메모를 배치할 공간이 부족합니다".into());
+        return None;
     }
     let width = specs.iter().map(|s| s.width).max().unwrap();
     let rects = if arrangement == Arrangement::Grid {
@@ -479,27 +479,24 @@ fn arrangement_rects(
         options.sort_by_key(|cols| cols.abs_diff(preferred));
         let min_width = (144.0 * scale / unit(scale)).round() as i64;
         let min_height = (48.0 * scale / unit(scale)).round() as i64;
-        let (widths, heights) = options
-            .into_iter()
-            .find_map(|cols| {
-                let mut widths = vec![0; cols];
-                let mut heights = vec![0; n.div_ceil(cols)];
-                for (i, s) in specs.iter().enumerate() {
-                    let w = if fixed[i] { s.width } else { min_width };
-                    let h = if fixed[i] || viewports[i] {
-                        s.min
-                    } else {
-                        s.min.min(min_height)
-                    };
-                    widths[i % cols] = widths[i % cols].max(w);
-                    heights[i / cols] = heights[i / cols].max(h);
-                }
-                Some((
-                    grid_tracks(&widths, area.width, gap)?,
-                    grid_tracks(&heights, area.height, gap)?,
-                ))
-            })
-            .ok_or("메모 크기를 유지하며 배치할 공간이 부족합니다")?;
+        let (widths, heights) = options.into_iter().find_map(|cols| {
+            let mut widths = vec![0; cols];
+            let mut heights = vec![0; n.div_ceil(cols)];
+            for (i, s) in specs.iter().enumerate() {
+                let w = if fixed[i] { s.width } else { min_width };
+                let h = if fixed[i] || viewports[i] {
+                    s.min
+                } else {
+                    s.min.min(min_height)
+                };
+                widths[i % cols] = widths[i % cols].max(w);
+                heights[i / cols] = heights[i / cols].max(h);
+            }
+            Some((
+                grid_tracks(&widths, area.width, gap)?,
+                grid_tracks(&heights, area.height, gap)?,
+            ))
+        })?;
         let mut frames = Vec::new();
         let mut x = area.x + gap;
         let mut y = area.y + gap;
@@ -536,9 +533,9 @@ fn arrangement_rects(
         arrangement.columns(area, width, specs)
     };
     if rects.len() != specs.len() {
-        return Err("메모를 배치할 공간이 부족합니다".into());
+        return None;
     }
-    Ok(rects)
+    Some(rects)
 }
 
 pub(crate) fn visible_hosts(app: &tauri::AppHandle) -> Result<Vec<WebviewWindow>, String> {
@@ -565,7 +562,7 @@ fn planned_frames(
     area: Rect,
     scale: f64,
     arrangement: Arrangement,
-) -> Result<Vec<Rect>, String> {
+) -> Result<Option<Vec<Rect>>, String> {
     let mut specs: Vec<_> = windows
         .iter()
         .map(|w| arrangement_item(w, area, scale))
@@ -600,7 +597,7 @@ fn planned_frames(
             }
         }
     }
-    arrangement_rects(
+    Ok(arrangement_rects(
         area,
         scale,
         arrangement,
@@ -608,20 +605,7 @@ fn planned_frames(
         &images,
         &viewports,
         &fixed,
-    )
-}
-
-fn move_hosts(
-    app: &tauri::AppHandle,
-    windows: &[WebviewWindow],
-    rects: Vec<Rect>,
-    scale: f64,
-    work_y: i32,
-) -> Result<(), String> {
-    for (w, r) in windows.iter().zip(rects) {
-        move_host(app, w, r, scale, work_y)?;
-    }
-    Ok(())
+    ))
 }
 
 struct HostMove {
@@ -685,7 +669,8 @@ pub(crate) fn arrange(
     let moves = if arrangement == Arrangement::FreeSpace {
         free_space::frames(app, windows, &monitor)?
     } else {
-        let rects = planned_frames(&windows, area, scale, arrangement)?;
+        let rects = planned_frames(&windows, area, scale, arrangement)?
+            .ok_or("메모를 배치할 공간이 부족합니다")?;
         windows
             .into_iter()
             .zip(rects)
@@ -902,7 +887,7 @@ mod tests {
                 &[true; 4],
                 &[false; 4]
             )
-            .is_err());
+            .is_none());
         }
         let folded = arrangement_spec(
             specs[0],
