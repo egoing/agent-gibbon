@@ -53,3 +53,12 @@
 
 - DSN·개발 환경변수·공식 빌드는 사용자 동의를 대체하지 않는다. 현재 정책에 대한 명시적 별도 전송 동의가 없으면 SDK 초기화와 모든 외부 진단 전송을 막는다.
 - 약관과 선택적 서비스 개선 전송을 분리하고 기본 체크를 하지 않는다. 운영 정보가 미정인 초안에서는 전송을 비활성화한다. 변경 시 `docs/legal/`, `docs/diagnostics.md`, 디자인 시스템과 전송 경계 검사를 함께 갱신한다.
+
+## 워크트리 간 GUI 시험 예약
+
+- 시험 직전에 기본 체크아웃의 호스트 정책 원본을 직접 읽는다. 작업 Mac의 원본은 `/Users/egoinglee/dev/project/agent-gibbon/AGENTS.override.md`다. 해당 워크트리 루트에서 아래 명령을 실행한다. Windows PowerShell에서는 아래 명령의 `python3 scripts/gui-test-queue.py` 부분을 `.\scripts\gui-test-queue.ps1`로 바꾼다. 예를 들어 `.\scripts\gui-test-queue.ps1 reserve --name "메모 이동"`로 예약하고 별도 셸에서 `.\scripts\gui-test-queue.ps1 status`로 조회한다. 실행기는 py -3, python, python3 순으로 사용 가능한 환경을 찾는다. Python 3.11 이상과 Tk가 필요하다.
+- `python3 scripts/gui-test-queue.py reserve --name "메모 이동"`를 장기 실행 셸로 시작하고 첫 줄의 예약 ID를 보관한다. 예약 이름은 실제 시험을 설명하는 짧은 제목으로 정하고 개인정보나 원문을 넣지 않는다. 예약 시 플로팅 창에 진행 중인 시험과 경과 시간, 다음 세 건의 예상 시작 시각과 전체 종료 예상을 표시한다. 시간과 막대는 최근 완료 20건의 평균 소요 시간 기준이며 이력이 없거나 평균을 초과하면 예측을 보류한다. 같은 프로세스가 FIFO 선두에서 OS 잠금을 얻어 정리 확인까지 유지한다. 모든 워크트리는 같은 OS 계정의 SQLite와 잠금 파일을 공유한다. macOS에서는 `~/Library/Application Support/AgentGibbonTestLab/local.execution.lock`, Windows에서는 `%LOCALAPPDATA%\AgentGibbonTestLab\local.execution.lock`의 첫 바이트를 잠근다. DB와 잠금 파일을 삭제·교체하지 않는다.
+- 담당 에이전트가 대기 및 실행 중 60초 미만 간격으로 직접 `python3 scripts/gui-test-queue.py heartbeat ID`를 호출한다. 별도 무인 heartbeat 루프를 두지 않는다. 각 GUI 조작 직전에도 호출해 `gui_allowed: true`와 남은 초를 확인하고, 개별 호출은 남은 시간과 다음 heartbeat 기한 내로 제한한다. `status`로 전체 대기 순서·생존 신호·차단 사유·최근 이력을 조회한다. 플로팅 창은 자동으로 하나만 열리며 시작 시각, 진행·대기 건수와 최근 완료 20건 평균에 따른 종료 예상 시간을 표시한다. 닫은 창은 `window`로 다시 열 수 있다.
+- 잠금 획득 후 호스트 정책에 따라 앱 식별·종료와 단일 시험 앱 출처를 확인하고 담당 에이전트가 직접 agent-desktop으로 시험한다. 대기 1시간 또는 대기 중 생존 신호 만료 시 예약이 끝난다. 잠금 획득부터 준비 포함 10분 또는 실행 중 생존 신호 만료 시 새 시험 조작을 중지한다.
+- 성공·실패·중단 시 `cleanup ID`로 정리 단계에 들어간다. 진행 중인 조작과 보조 프로세스 종료, 시험 앱 종료를 직접 확인한다. 바로 이어질 유효 예약이 있으면 앱 0개, 마지막이면 설치 배포판 복원과 실제 실행 경로를 확인한다. 그 후에만 `confirm ID --evidence "확인한 PID·경로와 종료 또는 복원 결과"`를 실행하고 status에서 done을 확인한다. 근거에 비밀값이나 메모 본문을 넣지 않는다. 정리 실패 시 확인을 보류하고 차단 사유를 보고한다.
+- 보유 프로세스가 비정상 종료되면 SQLite의 활성 예약이 후속 시험을 막는다. 원래 워크트리에서 `recover ID`를 장기 실행하여 같은 OS 잠금을 다시 획득한 뒤 status의 복구 PID를 확인한다. 진행 중이던 입력과 프로세스를 확인하고 앞의 정리·복원 절차를 수행한 뒤 confirm한다. 복구 중 재중단도 같은 절차를 따른다. 구형 직접 잠금 실행기는 이 DB 차단을 볼 수 없으므로 모든 담당자가 예약 경로를 사용한다.
