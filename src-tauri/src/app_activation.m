@@ -51,6 +51,18 @@ static void (*openManager)(void);
 static id managerRestoreObserver;
 static BOOL contentActivation;
 static BOOL activatingWithMouse;
+static NSEvent *dragMouseDown;
+
+// AppKit expects the original press, even when WebKit waits for movement
+// before deciding between a toolbar double-click and a window drag.
+bool jajan_drag_from_press(void *pointer) {
+    NSWindow *window = (__bridge NSWindow *)pointer;
+    NSEvent *press = dragMouseDown;
+    if (!press || press.window != window || !(NSEvent.pressedMouseButtons & 1)) return false;
+    dragMouseDown = nil;
+    [window performWindowDragWithEvent:press];
+    return true;
+}
 
 static void cancelManagerRestore(void) {
     if (managerRestoreObserver) {
@@ -251,6 +263,7 @@ void jajan_activation_install(void (*callback)(void)) {
         NSEventMaskOtherMouseDown;
     mouseMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:clicks | NSEventMaskKeyDown
         handler:^NSEvent *(NSEvent *event) {
+            dragMouseDown = event.type == NSEventTypeLeftMouseDown ? event : nil;
             contentActivation = NO;
             beginFocusTurn(JajanNormalTurn);
             return event;

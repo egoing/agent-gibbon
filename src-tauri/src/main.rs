@@ -228,20 +228,39 @@ fn sync_opacity(window: tauri::WebviewWindow) -> Result<f64, String> {
         let moving = entrance::active(&window) && !presenting;
         let attention = feedback::active(&window);
         let folded = sizing::folded(&window);
-        let alpha = window
-            .state::<opacity::Fades>()
-            .lock()
-            .map_err(|e| e.to_string())?
+        let text_note = matches!(
+            memo_host::MemoHost::from_label(window.label()),
+            Some(memo_host::MemoHost::Note(_))
+        ) && sizing::image_size(&window).is_none();
+        let input_focused = text_note && window.is_focused().map_err(|e| e.to_string())?;
+        let fades = window.state::<opacity::Fades>();
+        let mut fades = fades.lock().map_err(|e| e.to_string())?;
+        let fade = fades
             .entry(window.label().into())
-            .or_insert_with(|| opacity::Fade::at(manual.unwrap_or(1.0)))
-            .sample_memo(
+            .or_insert_with(|| opacity::Fade::at(manual.unwrap_or(1.0)));
+        let now = Instant::now();
+        let alpha = if text_note {
+            fade.sample(
+                opacity::target(
+                    manual,
+                    hovered || presenting || input_focused,
+                    moving,
+                    attention,
+                    folded,
+                ),
+                now,
+            )
+        } else {
+            fade.sample_memo(
                 manual,
                 hovered || presenting,
                 moving,
                 attention,
                 folded,
-                Instant::now(),
-            );
+                now,
+            )
+        };
+        drop(fades);
         opacity::set_native(&window, alpha)?;
         Ok(alpha)
     }
@@ -850,6 +869,12 @@ fn serve(endpoint: ipc::Endpoint, initial_open: bool) -> Result<(), String> {
                 relation_prototype::focus_changed();
                 if let Some(window) = win.app_handle().get_webview_window(win.label()) {
                     feedback_window::sync_frame_focus(&window);
+                    if matches!(
+                        memo_host::MemoHost::from_label(window.label()),
+                        Some(memo_host::MemoHost::Note(_))
+                    ) {
+                        let _ = sync_opacity(window);
+                    }
                 }
             }
             if win.label() == manager::LABEL && privacy::onboarding_required(win.app_handle()) {

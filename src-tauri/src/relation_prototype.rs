@@ -309,10 +309,25 @@ pub(crate) fn start_drag(window: &WebviewWindow) -> Result<(), String> {
     rx.recv()
         .map_err(|_| "창 이동 요청이 종료되었습니다".to_string())?
 }
+fn dispatch_drag(window: &WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn jajan_drag_from_press(window: *mut std::ffi::c_void) -> bool;
+        }
+        let pointer = window.ns_window().map_err(|e| e.to_string())?;
+        // Called on the main thread while Tauri owns the NSWindow.
+        if unsafe { jajan_drag_from_press(pointer) } {
+            return Ok(());
+        }
+    }
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
 fn start_drag_on_main(window: &WebviewWindow) -> Result<(), String> {
     let app = window.app_handle();
     let Some(state) = app.try_state::<std::sync::Mutex<Prototype>>() else {
-        return window.start_dragging().map_err(|e| e.to_string());
+        return dispatch_drag(window);
     };
     let end = DragEnd::observe(window);
     let request = {
@@ -322,7 +337,7 @@ fn start_drag_on_main(window: &WebviewWindow) -> Result<(), String> {
         request
     };
     focus_changed();
-    let result = window.start_dragging().map_err(|e| e.to_string());
+    let result = dispatch_drag(window);
     if result.is_err() {
         if let Ok(mut state) = state.lock() {
             state.motion.finish(request);
