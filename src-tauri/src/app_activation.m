@@ -345,3 +345,34 @@ void jajan_close_hit_rect(void *pointer, double x, double y, double width, doubl
     if (panel.parentWindow != memo) [memo addChildWindow:panel ordered:NSWindowAbove];
     [hit syncFrame:nil];
 }
+
+// Keep the WebView for rendering. A nonactivating child receives the press
+// without letting AppKit raise the application's other windows.
+@interface JajanIndicatorHitView : NSView
+@property(nonatomic) void (*press)(double, double);
+@end
+
+@implementation JajanIndicatorHitView
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    self.press(p.x, NSHeight(self.bounds) - p.y);
+}
+@end
+
+void jajan_indicator_input(void *pointer, void (*press)(double, double)) {
+    NSWindow *icon = (__bridge NSWindow *)pointer;
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:icon.frame
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    panel.opaque = NO;
+    panel.backgroundColor = [NSColor colorWithWhite:0 alpha:0.01];
+    panel.hasShadow = NO;
+    panel.hidesOnDeactivate = NO;
+    panel.releasedWhenClosed = NO;
+    panel.animationBehavior = NSWindowAnimationBehaviorNone;
+    JajanIndicatorHitView *hit = [[JajanIndicatorHitView alloc] initWithFrame:NSZeroRect];
+    hit.press = press;
+    panel.contentView = hit;
+    [icon addChildWindow:panel ordered:NSWindowAbove];
+}

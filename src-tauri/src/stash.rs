@@ -1,5 +1,6 @@
 //! One reversible, in-memory visibility transaction. All native mutations run on
 //! the main thread; no WebView is destroyed, reloaded, or focused.
+mod indicator;
 use fs2::FileExt;
 use std::{
     collections::BTreeMap,
@@ -51,10 +52,7 @@ struct Session {
     from: BTreeMap<String, Saved>,
     area: Rect,
     top: bool,
-    gate: EscapeGate,
-    tip_until: Instant,
-    displayed: Option<(bool, bool)>,
-    flight: Option<(Rect, Instant)>,
+    indicator: indicator::Indicator,
 }
 #[derive(Default)]
 pub struct Stash {
@@ -63,6 +61,7 @@ pub struct Stash {
     last_arrangement: Mutex<Option<String>>,
     restored_arrangement: Mutex<Option<(Direction, f64, f64)>>,
     shortcut: Mutex<String>,
+    retry_input_at: Mutex<Option<Instant>>,
     chord: Mutex<Chord>,
     lease: Mutex<Option<std::fs::File>>,
 }
@@ -460,26 +459,6 @@ pub(crate) fn show_frame(w: &WebviewWindow) -> Result<(), String> {
     w.show().map_err(err)?;
     Ok(())
 }
-#[derive(Clone)]
-struct EscapeGate {
-    armed: bool,
-}
-impl EscapeGate {
-    fn step(&mut self, distance: f64) -> bool {
-        // Only sampled while stationary. A flight disarms the gate and input
-        // during flight is not queued. Hint lifetime never blocks a fresh exit
-        // and reentry; hysteresis prevents a held pointer from chasing the icon.
-        if distance > 96.0 {
-            self.armed = true;
-        }
-        if self.armed && distance < 56.0 {
-            self.armed = false;
-            true
-        } else {
-            false
-        }
-    }
-}
 fn unit(scale: f64) -> f64 {
     if cfg!(target_os = "macos") {
         scale
@@ -595,7 +574,7 @@ pub fn shortcut(app: &tauri::AppHandle) -> String {
 pub fn inspect(app: &tauri::AppHandle) -> serde_json::Value {
     let state = app.state::<Stash>();
     let s = state.session.lock().unwrap();
-    serde_json::json!({"last_arrangement":state.last_arrangement.lock().unwrap().clone(),"active":s.is_some(),"animating":s.as_ref().is_some_and(|s|s.animating),"restoring":s.as_ref().is_some_and(|s|s.restoring),"indicator_moving":s.as_ref().is_some_and(|s|s.flight.is_some()),"tip_visible":s.as_ref().is_some_and(|s|s.flight.is_none() && s.displayed.is_some_and(|d|d.1)),"windows":s.as_ref().map(|s|s.windows.keys().collect::<Vec<_>>()),"shortcut":shortcut(app),"indicator":app.get_webview_window(ICON).and_then(|w|rect(&w).ok()).map(|r|serde_json::json!({"x":r.x,"y":r.y,"width":r.w,"height":r.h}))})
+    serde_json::json!({"last_arrangement":state.last_arrangement.lock().unwrap().clone(),"active":s.is_some(),"animating":s.as_ref().is_some_and(|s|s.animating),"restoring":s.as_ref().is_some_and(|s|s.restoring),"indicator_moving":s.as_ref().is_some_and(|s|s.indicator.flying()),"tip_visible":false,"windows":s.as_ref().map(|s|s.windows.keys().collect::<Vec<_>>()),"shortcut":shortcut(app),"indicator":app.get_webview_window(ICON).and_then(|w|rect(&w).ok()).map(|r|serde_json::json!({"x":r.x,"y":r.y,"width":r.w,"height":r.h}))})
 }
 pub(crate) fn forget(w: &WebviewWindow) {
     if let Some(s) = w.state::<Stash>().session.lock().unwrap().as_mut() {
@@ -634,18 +613,32 @@ pub fn trigger(app: &tauri::AppHandle) {
         });
     });
 }
-fn indicator(app: &tauri::AppHandle) -> Result<WebviewWindow, String> {
+#[cfg(target_os = "macos")]
+fn install_indicator_input(window: &WebviewWindow) -> Result<(), String> {
+    static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+    extern "C" {
+        fn jajan_indicator_input(window: *mut std::ffi::c_void, press: extern "C" fn(f64, f64));
+    }
+    extern "C" fn press(x: f64, y: f64) {
+        if let Some(window) = APP.get().and_then(|app| app.get_webview_window(ICON)) {
+            let _ = stash_indicator_press(window, x, y);
+        }
+    }
+    APP.get_or_init(|| window.app_handle().clone());
+    // Both setup and the child panel's mouseDown run on the AppKit main thread.
+    unsafe { jajan_indicator_input(window.ns_window().map_err(err)?, press) };
+    Ok(())
+}
+fn indicator_window(app: &tauri::AppHandle) -> Result<WebviewWindow, String> {
     if let Some(w) = app.get_webview_window(ICON) {
         return Ok(w);
     }
     crate::focus::remember(app, ICON);
     let w =
         tauri::WebviewWindowBuilder::new(app, ICON, tauri::WebviewUrl::App("stash.html".into()))
-            .title(format!(
-                "{} — stash-indicator",
-                crate::instance::current().title()
-            ))
-            .inner_size(320., 48.)
+            .title(format!("{} — {ICON}", crate::instance::current().title()))
+            .inner_size(40., 40.)
+            .accept_first_mouse(true)
             .decorations(false)
             .transparent(true)
             .shadow(false)
@@ -657,43 +650,26 @@ fn indicator(app: &tauri::AppHandle) -> Result<WebviewWindow, String> {
             .skip_taskbar(true)
             .build()
             .map_err(err)?;
-    w.set_ignore_cursor_events(true).map_err(err)?;
+    #[cfg(target_os = "macos")]
+    install_indicator_input(&w)?;
     Ok(w)
 }
-fn indicator_rect(area: Rect, top: bool, factor: f64) -> Rect {
-    let width = 320. * factor;
-    let height = 48. * factor;
-    let margin = 12. * factor;
-    Rect {
-        x: (area.x + area.w - width - margin).max(area.x),
-        y: if top {
-            area.y + margin
-        } else {
-            area.y + area.h - height - margin
-        },
-        w: width.min(area.w),
-        h: height,
+#[tauri::command]
+pub(crate) fn stash_indicator_press(
+    window: WebviewWindow,
+    offset_x: f64,
+    offset_y: f64,
+) -> Result<(), String> {
+    if window.label() != ICON {
+        return Err("접어두기 표시 전용".into());
     }
-}
-fn place_indicator(app: &tauri::AppHandle, area: Rect, top: bool, tip: bool) -> Result<(), String> {
-    let w = indicator(app)?;
-    let scale = w.scale_factor().map_err(err)?;
-    let factor = scale / unit(scale);
-    geometry(&w, indicator_rect(area, top, factor), scale)?;
-    set_tip(app, &w, tip)?;
-    // The click-through indicator uses CSS transparency, not memo opacity.
-    // On Windows its WS_EX_LAYERED style has no queryable native alpha;
-    // the memo reveal path would fail and tick would restore every note.
-    show_frame(&w)
-}
-fn set_tip(app: &tauri::AppHandle, w: &WebviewWindow, tip: bool) -> Result<(), String> {
-    let shortcut =
-        crate::presentation::shortcut(shortcut(app).split_whitespace().next().unwrap_or(""));
-    w.eval(format!(
-        "window.setStashTip({tip}, {})",
-        serde_json::to_string(&shortcut).map_err(err)?
-    ))
-    .map_err(err)
+    let state = window.state::<Stash>();
+    let mut session = state.session.lock().unwrap();
+    if let Some(s) = session.as_mut().filter(|s| !s.animating) {
+        let scale = window.scale_factor().map_err(err)?;
+        s.indicator.press(offset_x, offset_y, scale / unit(scale));
+    }
+    Ok(())
 }
 fn restore_rect(w: &WebviewWindow, s: &Saved) -> Result<Rect, String> {
     let screens = areas(w)?;
@@ -727,7 +703,14 @@ pub fn toggle(app: &tauri::AppHandle) -> Result<(), String> {
                 saved.rect = restore_rect(&w, saved)?;
                 let frame = if !s.animating {
                     Saved {
-                        rect: compact(saved.rect, s.area, s.top),
+                        rect: {
+                            let mut frame = compact(saved.rect, s.area, s.top);
+                            if let Some(icon) = s.indicator.icon {
+                                frame.x = icon.x + (icon.w - frame.w) / 2.;
+                                frame.y = icon.y + (icon.h - frame.h) / 2.;
+                            }
+                            frame.clamp(s.area)
+                        },
                         inner_size: saved.inner_size,
                         scale: saved.scale,
                         alpha: saved.alpha * 0.1,
@@ -775,15 +758,14 @@ pub fn toggle(app: &tauri::AppHandle) -> Result<(), String> {
             from.retain(|label, _| current.windows.contains_key(label));
             s.from = from;
             s.restoring = restoring;
-            s.flight = None;
+            s.indicator = Default::default();
             s.animating = true;
             s.started = Instant::now();
-            s.displayed = None;
             *current = s;
         }
         return Ok(());
     }
-    let icon = indicator(app)?;
+    let icon = indicator_window(app)?;
     let (x, y) = pointer(&icon)?;
     let screens = areas(&icon)?;
     // Screen selection uses full bounds: menu bars/Docks are outside the work
@@ -865,10 +847,7 @@ pub fn toggle(app: &tauri::AppHandle) -> Result<(), String> {
         animating: true,
         area,
         top: false,
-        gate: EscapeGate { armed: true },
-        tip_until: now,
-        displayed: None,
-        flight: None,
+        indicator: Default::default(),
     };
     app.state::<Stash>().session.lock().unwrap().replace(s);
     Ok(())
@@ -926,7 +905,6 @@ fn tick(app: &tauri::AppHandle) -> Result<(), String> {
                 arrangement = guard.take().and_then(|s| s.after_restore);
             } else if let Some(s) = guard.as_mut() {
                 s.animating = false;
-                s.tip_until = Instant::now() + Duration::from_secs(6);
             }
             drop(guard);
             if restoring {
@@ -953,60 +931,23 @@ fn tick(app: &tauri::AppHandle) -> Result<(), String> {
         }
         return Ok(());
     }
-    let w = indicator(app)?;
-    let (x, y) = pointer(&w)?;
-    let r = rect(&w)?;
-    let factor = w.scale_factor().map_err(err)? / unit(w.scale_factor().map_err(err)?);
-    let distance = ((x - (r.x + r.w - 24. * factor)).powi(2) + (y - (r.y + 24. * factor)).powi(2))
-        .sqrt()
-        / factor;
-    let now = Instant::now();
-    // Monitor replacement cancels the flight and selects a valid work area.
+    let w = indicator_window(app)?;
     let screens = areas(&w)?;
     if !screens
         .iter()
-        .any(|a| a.contains(s.area.x + s.area.w / 2., s.area.y + s.area.h / 2.))
+        .any(|a| a.x == s.area.x && a.y == s.area.y && a.w == s.area.w && a.h == s.area.h)
     {
         if let Some(area) = screens.first() {
             s.area = *area;
-            s.flight = None;
-            s.displayed = None;
-            s.tip_until = now + Duration::from_secs(6);
+            s.indicator = Default::default();
         }
     }
-    if let Some((start, began)) = s.flight {
-        let t = (now.duration_since(began).as_secs_f64() / DURATION).min(1.);
-        let target = indicator_rect(s.area, s.top, factor);
-        let next = if t >= 1. {
-            target
-        } else {
-            interpolate(start, target, t * t * (3. - 2. * t))
-        };
-        if t >= 1. {
-            s.flight = None;
-            // Show on the following tick, after the final native move settles.
-            s.tip_until = now + Duration::from_secs(6);
-            s.displayed = None;
-        }
-        drop(guard);
-        geometry(&w, next, w.scale_factor().map_err(err)?)?;
-        return Ok(());
-    }
-    if s.displayed.is_some() && s.gate.step(distance) {
-        s.top = !s.top;
-        s.flight = Some((r, now));
-        s.displayed = Some((s.top, false));
-        drop(guard);
-        return set_tip(app, &w, false);
-    }
-    let display = (s.top, now < s.tip_until);
-    if s.displayed == Some(display) {
-        return Ok(());
-    }
-    s.displayed = Some(display);
-    let area = s.area;
+    let restore = s.indicator.tick(&w, s.area)?;
     drop(guard);
-    place_indicator(app, area, display.0, display.1)
+    if restore && !crate::updater::frozen(app) {
+        toggle(app)?;
+    }
+    Ok(())
 }
 
 // Called on the main thread, including after an explicit permission recheck.
@@ -1033,7 +974,13 @@ pub(crate) fn refresh_input(app: &tauri::AppHandle) -> Result<(), String> {
     let lease = options
         .open(directory.join("modifier-stash.lock"))
         .map_err(err)?;
-    let available = lease.try_lock_exclusive().is_ok();
+    let available = match lease.try_lock_exclusive() {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+        Err(e) => return Err(err(e)),
+    };
+    *app.state::<Stash>().retry_input_at.lock().unwrap() =
+        (!available).then(|| Instant::now() + Duration::from_secs(2));
     let observed = available && crate::stash_input::install(app);
     let owned = available && observed;
     if owned {
@@ -1088,6 +1035,13 @@ pub(crate) fn refresh_input(app: &tauri::AppHandle) -> Result<(), String> {
             .map_err(err)?;
             guide.set_ignore_cursor_events(true).map_err(err)?;
         }
+        let (mask, _) = modifiers();
+        *app.state::<Stash>().chord.lock().unwrap() = Chord {
+            latched: mask != 0,
+            cancelled: mask != 0,
+            pending: false,
+            mask,
+        };
         *app.state::<Stash>().lease.lock().unwrap() = Some(lease);
     }
     *app.state::<Stash>().shortcut.lock().unwrap() = if owned {
@@ -1102,19 +1056,12 @@ pub(crate) fn refresh_input(app: &tauri::AppHandle) -> Result<(), String> {
 
 pub fn install(app: &tauri::AppHandle) -> Result<(), String> {
     // Prepare the WebView before any shortcut, avoiding first-toggle activation.
-    let icon = indicator(app)?;
+    let icon = indicator_window(app)?;
     #[cfg(any(target_os = "macos", windows))]
     crate::focus::restore(&icon);
     #[cfg(not(any(target_os = "macos", windows)))]
     let _ = icon;
     refresh_input(app)?;
-    let (mask, _) = modifiers();
-    *app.state::<Stash>().chord.lock().unwrap() = Chord {
-        latched: mask != 0,
-        cancelled: mask != 0,
-        pending: false,
-        mask,
-    };
     let app = app.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(16));
@@ -1122,6 +1069,18 @@ pub fn install(app: &tauri::AppHandle) -> Result<(), String> {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         if app
             .run_on_main_thread(move || {
+                let retry = handle
+                    .state::<Stash>()
+                    .retry_input_at
+                    .lock()
+                    .unwrap()
+                    .is_some_and(|at| Instant::now() >= at);
+                if retry {
+                    *handle.state::<Stash>().retry_input_at.lock().unwrap() = None;
+                    if let Err(error) = refresh_input(&handle) {
+                        eprintln!("보조키 입력 인계 실패: {error}");
+                    }
+                }
                 #[cfg(not(target_os = "macos"))]
                 poll_shortcut(&handle);
                 crate::layout::expire_undo(&handle);
@@ -1299,29 +1258,6 @@ mod tests {
         assert_eq!((retarget.x, retarget.y, retarget.w), (mid.x, mid.y, mid.w));
         let end = interpolate(small, r, 1.0);
         assert_eq!((end.x, end.y, end.w, end.h), (r.x, r.y, r.w, r.h));
-    }
-    #[test]
-    fn reentry_during_hint_does_not_wait_for_hint_or_cooldown() {
-        let mut gate = EscapeGate { armed: true };
-        for _ in 0..3 {
-            assert!(gate.step(20.));
-            assert!(!gate.step(100.));
-        }
-    }
-    #[test]
-    fn escape_requires_fresh_exit_and_reentry_without_pointer_chase() {
-        let mut gate = EscapeGate { armed: true };
-        assert!(!gate.step(56.));
-        assert!(gate.step(55.));
-        // Arrival under a stationary pointer, and jitter in the hysteresis
-        // band, must not schedule another flight even after the hint expires.
-        for distance in [0., 55., 56., 70., 96., 20., 0.] {
-            assert!(!gate.step(distance));
-        }
-        assert!(!gate.step(97.));
-        assert!(!gate.step(56.));
-        assert!(gate.step(55.));
-        assert!(!gate.step(55.));
     }
     #[test]
     fn unplugged_and_oversized_rectangles_stay_in_work_area() {

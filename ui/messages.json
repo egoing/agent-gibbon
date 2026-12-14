@@ -734,10 +734,10 @@
     "en": "Connect",
     "ja": "接続"
   },
-  "눈을 가린 긴팔원숭이 · 창 접어둠": {
-    "ko": "눈을 가린 긴팔원숭이 · 창 접어둠",
-    "en": "Gibbon covering its eyes · windows tucked away",
-    "ja": "目を覆ったテナガザル · ウィンドウを収納中"
+  "숨긴 메모 복원": {
+    "ko": "숨긴 메모 복원",
+    "en": "Restore hidden memos",
+    "ja": "非表示のメモを復元"
   },
   "터미널": {
     "ko": "터미널",

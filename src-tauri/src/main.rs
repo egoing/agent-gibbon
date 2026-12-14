@@ -730,6 +730,7 @@ fn serve(endpoint: ipc::Endpoint, initial_open: bool) -> Result<(), String> {
                 Box::new(tauri::generate_handler![
                     language::language_status,
                     language::language_save,
+                    stash::stash_indicator_press,
                     layout::undo_arrangement,
                     layout::overview::overview_action,
                     capture::permission_guide,

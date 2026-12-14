@@ -8,35 +8,17 @@
 <rect x="285" y="205" width="110" height="75" rx="4" fill="#c9eff7" stroke="#7c9fa8"/><text x="300" y="245">캡처 메모</text>
 <path d="M725 180Q875 170 958 273" stroke="#929cab" stroke-width="2" stroke-dasharray="6 5" fill="none"/>
 <rect x="875" y="245" width="70" height="34" rx="3" fill="#fff5cf" opacity=".3"/>
-<g transform="translate(958 258)" fill="none" stroke="#514b40" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
- <path d="M10 29Q7 35 12 38H28Q33 35 30 29" fill="#786e59"/>
- <ellipse cx="7" cy="18" rx="4" ry="5" fill="#a99875"/><ellipse cx="33" cy="18" rx="4" ry="5" fill="#a99875"/>
- <path d="M9 17C9 6 14 3 20 4C26 3 31 6 31 17V24C31 32 25 35 20 35C15 35 9 32 9 24Z" fill="#c4b48f"/>
- <path d="M11 18C11 11 15 10 20 13C25 10 29 11 29 18V24C29 30 25 32 20 32C15 32 11 30 11 24Z" fill="#fff0cf"/>
- <path d="M18 26Q20 28 22 26M19 23H21"/>
- <!-- Long arms curl upward; broad palms cover both eyes. -->
- <path d="M11 35C2 34 1 25 5 21L12 15Q15 13 18 16L18 21Q15 24 12 21L9 24Q6 28 12 29" fill="#a99875"/>
- <path d="M29 35C38 34 39 25 35 21L28 15Q25 13 22 16L22 21Q25 24 28 21L31 24Q34 28 28 29" fill="#a99875"/>
- <path d="M12 17L16 18M11 19L15 20M28 17L24 18M29 19L25 20" stroke-width="1"/>
-</g>
-<path class="tip" d="M702 252H936V264L944 270L936 276V287H702Z"/><text x="714" y="274" style="font-size:12px">복원: Ctrl Opt ⌘</text><text x="568" y="155">420ms ease-out · 이동 / 축소 / 흐려짐 → 숨김</text>
-<text x="30" y="354" class="label">03 · 420ms 이징 이동 → 정지 후 말풍선</text><text x="550" y="354" class="label">04 · 같은 420ms 애니메이션으로 복원</text>
+<svg x="958" y="258" width="40" height="40" viewBox="88 178 64 45"><g xmlns="http://www.w3.org/2000/svg" fill="none" stroke="#080808" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path stroke="white" stroke-width="11" d="M96 187q24 28 48 0m-39 8-5 7m17-2-2 9m15-10 4 8m5-13 5 6" /><path d="M96 187q24 28 48 0m-39 8-5 7m17-2-2 9m15-10 4 8m5-13 5 6" />
+</g></svg>
+<text x="568" y="155">420ms ease-out · 이동 / 축소 / 흐려짐 → 숨김</text>
+<text x="30" y="354" class="label">03 · 드래그와 플릭</text><text x="550" y="354" class="label">04 · 같은 420ms 애니메이션으로 복원</text>
 <rect class="screen" x="30" y="373" width="460" height="180" rx="4"/><rect class="screen" x="550" y="373" width="460" height="180" rx="4"/>
-<path class="tip" d="M245 388H427V398L435 404L427 410V422H245Z"/><text x="253" y="409" style="font-size:12px">복원: Ctrl Opt ⌘</text>
-<g transform="translate(438 384)" fill="none" stroke="#514b40" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
- <path d="M10 29Q7 35 12 38H28Q33 35 30 29" fill="#786e59"/>
- <ellipse cx="7" cy="18" rx="4" ry="5" fill="#a99875"/><ellipse cx="33" cy="18" rx="4" ry="5" fill="#a99875"/>
- <path d="M9 17C9 6 14 3 20 4C26 3 31 6 31 17V24C31 32 25 35 20 35C15 35 9 32 9 24Z" fill="#c4b48f"/>
- <path d="M11 18C11 11 15 10 20 13C25 10 29 11 29 18V24C29 30 25 32 20 32C15 32 11 30 11 24Z" fill="#fff0cf"/>
- <path d="M18 26Q20 28 22 26M19 23H21"/>
- <!-- Long arms curl upward; broad palms cover both eyes. -->
- <path d="M11 35C2 34 1 25 5 21L12 15Q15 13 18 16L18 21Q15 24 12 21L9 24Q6 28 12 29" fill="#a99875"/>
- <path d="M29 35C38 34 39 25 35 21L28 15Q25 13 22 16L22 21Q25 24 28 21L31 24Q34 28 28 29" fill="#a99875"/>
- <path d="M12 17L16 18M11 19L15 20M28 17L24 18M29 19L25 20" stroke-width="1"/>
-</g>
+
+<svg x="438" y="384" width="40" height="40" viewBox="88 178 64 45"><g xmlns="http://www.w3.org/2000/svg" fill="none" stroke="#080808" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path stroke="white" stroke-width="11" d="M96 187q24 28 48 0m-39 8-5 7m17-2-2 9m15-10 4 8m5-13 5 6" /><path d="M96 187q24 28 48 0m-39 8-5 7m17-2-2 9m15-10 4 8m5-13 5 6" />
+</g></svg>
 <path d="M458 516V439m-6 8 6-8 6 8" fill="none" stroke="#929cab" stroke-width="2" stroke-dasharray="6 5"/>
 <path d="m448 525 1-21 15 15-8 0-2 8z" fill="#fff" stroke="#263238"/>
-<text x="48" y="469">56px 접근 / 96px 바깥으로 나가 재진입</text><text x="48" y="497">매 도착 후 이탈·재진입 즉시 회피</text><text x="48" y="525">이동 중 입력 예약 없음 · 정지 후 최대 6초 안내</text>
+<text x="48" y="469">클릭 · 숨긴 메모 복원</text><text x="48" y="497">느린 드래그 · 놓은 위치에 고정</text><text x="48" y="525">빠른 플릭 · 던진 방향의 모서리로 이동</text>
 <rect class="memo" x="575" y="400" width="175" height="90" rx="4"/><text x="587" y="424">편집 중인 메모</text><text x="587" y="452">커지고 선명해지며 복원</text><rect class="memo" x="790" y="398" width="150" height="12" rx="4"/>
 <rect x="805" y="448" width="110" height="75" rx="4" fill="#c9eff7" stroke="#7c9fa8"/><text x="820" y="488">캡처 메모</text>
 <text x="30" y="594">메모 관리·권한 설정 창 유지 · 원래 숨겨진 창은 열지 않음 · 개별 열기/숨기기 우선 · 새 열기는 기존 창을 재배치하지 않음</text><text x="30" y="622">현재 프레임에서 방향 반전 · 원래 위치로 복원 · 모니터 해제 시 화면 안 보정</text>
