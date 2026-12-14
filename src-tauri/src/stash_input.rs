@@ -84,10 +84,10 @@ pub fn install(app: &tauri::AppHandle) -> bool {
             let mask = u8::from(f.contains(F::Control))
                 | (u8::from(f.contains(F::Option)) << 1)
                 | (u8::from(f.contains(F::Command)) << 2);
-            if !matches!(event.keyCode(), 54..=56 | 58..=62) {
-                crate::stash::cancel_chord(app);
-            }
-            crate::stash::modifier_event(app, mask, f.intersects(F::Shift | F::Function));
+            let allowed = F::Control | F::Option | F::Command;
+            let extra = !matches!(event.keyCode(), 54 | 55 | 58 | 59 | 61 | 62)
+                || !(f & F::DeviceIndependentFlagsMask & !allowed).is_empty();
+            crate::stash::modifier_event(app, mask, extra);
         } else {
             crate::stash::cancel_chord(app);
             if event.r#type() != objc2_app_kit::NSEventType::ScrollWheel {
