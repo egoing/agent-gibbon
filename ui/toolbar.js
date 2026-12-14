@@ -119,6 +119,9 @@ function toolbarError(error) {
 controls.addEventListener('pointerdown', event => {
   toolbarPress = null;
   if (event.button !== 0 || toolbarInteractive(event.target)) return;
+  // Keep the editor's selection and focus through a toolbar gesture.
+  event.preventDefault();
+  controls.setPointerCapture?.(event.pointerId);
   toolbarPress = { x: event.clientX, y: event.clientY, id: event.pointerId };
 });
 // Body dragging in text/image notes must not consume toolbar clicks.
