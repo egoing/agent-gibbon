@@ -21,5 +21,5 @@
 <text x="548" y="94" class="label">읽기 / 이미지 메모</text>
 <rect x="548" y="110" width="348" height="205" rx="4" fill="#dfe2dd" stroke="#2c2f7e" stroke-width="2"/>
 <text x="560" y="143">Command S / Ctrl S → 파일 내보내기</text><text x="560" y="176">본문과 Feedback의 초점 위치에 무관</text><text x="560" y="202">편집 취소 후에도 기존 내보내기 유지</text>
-<text x="24" y="406">저장 완료: 저장했습니다</text><text x="24" y="430">내보내기 완료: 파일로 내보냈습니다: 경로</text><text x="548" y="406" class="hint">읽기·편집 공통 3px 오버레이 thumb</text><text x="548" y="430" class="hint">저장 중 중복 요청 차단 · 실패하면 초안 유지</text>
+<text x="24" y="406">저장 성공 시 완료 안내 없음</text><text x="24" y="430">내보내기 완료: 파일로 내보냈습니다: 경로</text><text x="548" y="406" class="hint">읽기·편집 공통 3px 오버레이 thumb</text><text x="548" y="430" class="hint">저장 중 중복 요청 차단 · 실패하면 초안 유지</text>
 </svg>

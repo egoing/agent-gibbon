@@ -106,10 +106,9 @@ try:
     wait_for(lambda s: [b['id'] for b in s['feedback_surface']['view']['buttons']] == ['cancel', 'save'])
     draft('# 저장 성공\n한글 내용')
     click('저장', True)
-    state = wait_for(lambda s: s['note']['markdown'] == '# 저장 성공\n한글 내용' and s['feedback_surface']['view']['message'] == '저장했습니다')
+    state = wait_for(lambda s: s['note']['markdown'] == '# 저장 성공\n한글 내용' and not s['feedback_surface']['visible'])
     assert not state['feedback_surface']['view']['buttons']
-    wait_for(lambda s: not s['feedback_surface']['visible'])
-    print('PASS: Action Bar saves draft, becomes Toast, then disappears', flush=True)
+    print('PASS: draft saved with no completion feedback', flush=True)
     click('메모 편집')
     draft('보존할 초안')
     ui('resize', '144', '160')
