@@ -187,7 +187,6 @@ async function onNoteSaved(savedNote, flow) {
   displayedHtml = undefined;
   revision = Math.max(revision, savedNote.revision);
   needsFit = true;
-  if (!editing) notify('저장됨');
   await fitContent(flow).catch(failure);
   flow.frame?.();
 }

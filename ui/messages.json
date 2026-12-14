@@ -1074,11 +1074,6 @@
     "en": "This note changed elsewhere. Copy your draft and cancel to view the latest contents.",
     "ja": "メモが外部で更新されました。下書きをコピーしてキャンセルすると最新の内容を表示できます。"
   },
-  "저장됨": {
-    "ko": "저장됨",
-    "en": "Saved",
-    "ja": "保存済み"
-  },
   "지원하지 않는 문법의 손실을 막기 위해 원문을 보호하고 있습니다. 원문 복사를 사용할 수 있습니다.": {
     "ko": "지원하지 않는 문법의 손실을 막기 위해 원문을 보호하고 있습니다. 원문 복사를 사용할 수 있습니다.",
     "en": "The source is protected to preserve unsupported syntax. You can copy the original text.",
