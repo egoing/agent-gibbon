@@ -1,5 +1,6 @@
 import { mermaidView } from './mermaid-view.js';
 import './editor-compat.js';
+import { observeComposition } from './editor-composition.js';
 import { insertLiteral, pasteClipboard } from './editor-paste.js';
 import { Editor, rootCtx, defaultValueCtx, editorViewCtx, editorViewOptionsCtx, parserCtx, serializerCtx } from '@milkdown/core';
 import { commonmark, imageSchema, linkSchema } from '@milkdown/preset-commonmark';
@@ -8,9 +9,9 @@ import { createInsertMenu } from './editor-insert-menu.js';
 import { addRowWithAlignment, createTable, gfm } from '@milkdown/preset-gfm';
 import { selectedRect } from '@milkdown/prose/tables';
 import { history } from '@milkdown/plugin-history';
-import { $prose } from '@milkdown/utils';
+import { $node, $prose } from '@milkdown/utils';
 import { AllSelection, Plugin, PluginKey, EditorState, TextSelection } from '@milkdown/prose/state';
-import { closeHistory, isHistoryTransaction, undoDepth } from '@milkdown/prose/history';
+import { closeHistory, isHistoryTransaction, undo, redo, undoDepth } from '@milkdown/prose/history';
 import { Decoration, DecorationSet } from '@milkdown/prose/view';
 import { preservesMarkdown } from './markdown-policy.mjs';
 import { createFormatMenu } from './editor-format-menu.js';
@@ -33,11 +34,19 @@ const inertLink = linkSchema.extendSchema(previous => ctx => ({
   ...previous(ctx), parseDOM: [], toDOM: () => ['span', { 'data-inert-link': '' }, 0],
 }));
 
+// A distinct node keeps raw Markdown identifiable through undo and redo.
+const rawMarkdown = $node('raw_markdown', () => ({
+  group: 'block', content: 'text*', marks: '', code: true,
+  toDOM: () => ['pre', ['code', 0]],
+  parseMarkdown: { match: () => false },
+  toMarkdown: { match: node => node.type.name === 'raw_markdown', runner: (state, node) => state.addNode('text', undefined, node.textContent) },
+}));
+
 export async function createMemoEditor(root, onChange) {
   let editor, view, baseDoc, baseMarkdown = '', baseRevision = -1;
   let loading = true, locked = false, sourceMode = false, decorations = DecorationSet.empty;
   let composition = false, restoreInputFocus = false, pendingWrite = false;
-  let formatMenu, insertMenu, tableMenu;
+  let formatMenu, insertMenu, tableMenu, inputSession;
   const restoredFrom = new PluginKey('restoredDraftOrigin');
   const status = () => ({
     dirty: !!baseDoc && !view.state.doc.eq(baseDoc),
@@ -136,8 +145,14 @@ export async function createMemoEditor(root, onChange) {
         return origin;
       },
     },
-    filterTransaction: tr => !tr.docChanged || (!locked && (!sourceMode ||
-      (tr.doc.childCount === 1 && tr.doc.firstChild.type === tr.doc.type.schema.nodes.code_block))),
+    filterTransaction(tr) {
+      if (!tr.docChanged || loading) return true;
+      if (inputSession?.historyGroup != null && tr.getMeta('composition') == null && !isHistoryTransaction(tr)) {
+        tr.setMeta('composition', inputSession.historyGroup);
+      }
+      return !locked && (isHistoryTransaction(tr) || !sourceMode ||
+        (tr.doc.childCount === 1 && tr.doc.firstChild.type === tr.doc.type.schema.nodes.raw_markdown));
+    },
     props: {
       decorations: () => decorations,
       handleTextInput: (_view, from, to, text) => insertMenu?.input(from, to, text) ?? false,
@@ -172,12 +187,11 @@ export async function createMemoEditor(root, onChange) {
           pastePlain(editorView);
           return true;
         },
-        compositionstart() { composition = true; tableMenu?.hide(); formatMenu?.hide(); insertMenu?.hide(); changed(); return false; },
-        compositionend() { composition = false; setTimeout(() => { insertMenu?.update(); tableMenu?.update(); changed(); }, 50); return false; },
       },
     },
     view: () => ({ update(current, previous) {
       if (!current.state.doc.eq(previous.doc)) {
+        sourceMode = current.state.doc.firstChild?.type.name === 'raw_markdown';
         decorations = DecorationSet.empty;
         changed();
       }
@@ -193,9 +207,24 @@ export async function createMemoEditor(root, onChange) {
       attributes: () => ({ role: 'textbox', 'aria-label': window.jajanLanguage.t('메모 본문'), 'aria-multiline': 'true', spellcheck: 'false' }),
       nodeViews: { code_block: mermaidView, list_item: taskView, table: tableView },
     }));
-  }).use(commonmark).use(gfm).use(inertImage).use(inertLink).use(history).use(integration).create();
+  }).use(commonmark).use(gfm).use(inertImage).use(inertLink).use(rawMarkdown).use(history).use(integration).create();
   view = editor.action(ctx => ctx.get(editorViewCtx));
+  inputSession = observeComposition(view.dom, active => {
+    composition = active;
+    if (active) { tableMenu?.hide(); formatMenu?.hide(); insertMenu?.hide(); }
+    else { insertMenu?.update(); tableMenu?.update(); }
+    changed();
+  });
   view.dom.id = 'memo-editor';
+  const menuHistory = event => {
+    if (!view.hasFocus()) return;
+    event.preventDefault();
+    if (!locked && !status().composing) {
+      (event.type === 'jajan-undo' ? undo : redo)(view.state, view.dispatch);
+    }
+  };
+  window.addEventListener('jajan-undo', menuHistory);
+  window.addEventListener('jajan-redo', menuHistory);
   window.addEventListener('jajan-paste-plain', () => pastePlain(view));
   window.jajanLanguage.bind(view.dom, 'aria-label', '메모 본문');
   formatMenu = createFormatMenu(view, root, () => !locked && !sourceMode && !status().composing);
@@ -209,7 +238,7 @@ export async function createMemoEditor(root, onChange) {
   window.addEventListener('jajan-language-change', refreshLanguage);
   loading = false;
 
-  function load(note) {
+  function load(note, preserveHistory = false) {
     const scroll = root.parentElement.scrollTop;
     loading = true;
     try {
@@ -230,11 +259,19 @@ export async function createMemoEditor(root, onChange) {
       } catch {
         sourceMode = true;
       }
-      if (sourceMode) doc = view.state.schema.node('doc', null, [view.state.schema.node('code_block', { language: '' }, note.markdown ? view.state.schema.text(note.markdown) : undefined)]);
+      if (sourceMode) doc = view.state.schema.node('doc', null, [view.state.schema.node('raw_markdown', null, note.markdown ? view.state.schema.text(note.markdown) : undefined)]);
       const position = value => doc.resolve(Math.min(value, doc.content.size));
       const selection = TextSelection.between(position(view.state.selection.anchor), position(view.state.selection.head));
-      // A new external base has a new undo history. Never undo across revisions.
-      view.updateState(EditorState.create({ doc, schema: view.state.schema, plugins: view.state.plugins, selection }));
+      if (preserveHistory) {
+        if (!view.state.doc.eq(doc)) {
+          const tr = closeHistory(view.state.tr).replaceWith(0, view.state.doc.content.size, doc.content);
+          tr.setSelection(TextSelection.between(tr.doc.resolve(selection.anchor), tr.doc.resolve(selection.head)));
+          view.dispatch(tr.setMeta(restoredFrom, null));
+          view.dispatch(closeHistory(view.state.tr));
+        }
+      } else {
+        view.updateState(EditorState.create({ doc, schema: view.state.schema, plugins: view.state.plugins, selection }));
+      }
       baseDoc = doc; baseMarkdown = note.markdown; baseRevision = note.revision;
       decorations = DecorationSet.empty;
       view.setProps({ editable: () => !locked });
@@ -251,9 +288,9 @@ export async function createMemoEditor(root, onChange) {
     status,
     sync(note) {
       if (baseRevision === note.revision) return status();
-      if (status().dirty || status().composing || locked || pendingWrite) return { ...status(), conflict: true };
       if (baseRevision >= 0 && baseMarkdown === note.markdown) { baseRevision = note.revision; return status(); }
-      return load(note);
+      if (status().composing || locked) return { ...status(), deferred: true };
+      return load(note, baseRevision >= 0);
     },
     discard(note) {
       const draft = draftSnapshot();
@@ -340,6 +377,8 @@ export async function createMemoEditor(root, onChange) {
       view.setProps({});
     },
     focus: () => view.focus(),
-    destroy: () => { window.removeEventListener('jajan-language-change', refreshLanguage); formatMenu.destroy(); insertMenu.destroy(); tableMenu.destroy(); return editor.destroy(); },
+    destroy: () => {
+      inputSession.destroy();
+      window.removeEventListener('jajan-undo', menuHistory); window.removeEventListener('jajan-redo', menuHistory); window.removeEventListener('jajan-language-change', refreshLanguage); formatMenu.destroy(); insertMenu.destroy(); tableMenu.destroy(); return editor.destroy(); },
   };
 }

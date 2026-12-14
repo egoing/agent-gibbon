@@ -6,10 +6,34 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
+
+#[derive(Clone, PartialEq)]
+pub struct FileStamp {
+    modified: std::time::SystemTime,
+    size: u64,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+impl FileStamp {
+    fn read(meta: &fs::Metadata) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Ok(Self {
+            modified: meta.modified()?,
+            size: meta.len(),
+            #[cfg(unix)]
+            inode: meta.ino(),
+            #[cfg(unix)]
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+}
 
 /// Replace a JSON file in an existing directory only after its contents reach disk.
 pub(crate) fn replace_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
@@ -92,6 +116,15 @@ impl Store {
         self.0.join(name).join("index.md")
     }
     pub fn save(&self, id: &str, note: &Note) -> Result<(), String> {
+        self.save_checked(id, note, None)
+    }
+
+    pub(crate) fn save_checked(
+        &self,
+        id: &str,
+        note: &Note,
+        expected: Option<&FileStamp>,
+    ) -> Result<(), String> {
         let _timing = crate::telemetry::Timing::new("storage.save");
         let result = (|| -> Result<(), Box<dyn std::error::Error>> {
             let path = self.path(id);
@@ -126,6 +159,11 @@ impl Store {
             let result = (|| -> Result<(), Box<dyn std::error::Error>> {
                 write!(file, "{CURRENT_HEADER}{metadata}\n-->\n{}", note.markdown)?;
                 file.sync_all()?;
+                if let Some(expected) = expected {
+                    if &FileStamp::read(&fs::symlink_metadata(&path)?)? != expected {
+                        return Err("메모가 외부에서 갱신되었습니다".into());
+                    }
+                }
                 fs::rename(&temp, &path)?;
                 Ok(())
             })();
@@ -136,11 +174,74 @@ impl Store {
         })();
         result.map_err(|e| format!("메모 저장 실패: {e}"))
     }
+    /// Import only the body. The file header may have been copied from an older revision.
+    pub fn refresh_body(&self, id: &str, note: &mut Note) -> Result<(), String> {
+        if note.capture.is_some() {
+            return Ok(());
+        }
+        let read_error = |e: std::io::Error| format!("메모 읽기 실패: {e}");
+        let path = self.path(id);
+        let metadata = fs::symlink_metadata(&path).map_err(read_error)?;
+        if !metadata.is_file() {
+            return Err("메모 읽기 실패: 일반 파일이 아닙니다".into());
+        }
+        let stamp = FileStamp::read(&metadata).map_err(read_error)?;
+        if note.disk_stamp.as_ref() == Some(&stamp) {
+            return Ok(());
+        }
+        let mut file = fs::File::open(path).map_err(read_error)?;
+        let mut text = String::new();
+        file.read_to_string(&mut text).map_err(read_error)?;
+        if FileStamp::read(&file.metadata().map_err(read_error)?).map_err(read_error)? != stamp {
+            return Err("메모 읽기 실패: 저장 중입니다. 다시 시도하세요".into());
+        }
+        let record = text
+            .strip_prefix(CURRENT_HEADER)
+            .or_else(|| text.strip_prefix(LEGACY_HEADER));
+        let (metadata, body) = if let Some(record) = record {
+            let (header, body) = record
+                .split_once("\n-->\n")
+                .ok_or("메모 읽기 실패: 메타데이터가 완성되지 않았습니다")?;
+            let meta: Metadata =
+                serde_json::from_str(header).map_err(|e| format!("메모 읽기 실패: {e}"))?;
+            (Some(meta), body)
+        } else {
+            (None, text.as_str())
+        };
+        let title = metadata
+            .as_ref()
+            .and_then(|m| (m.title != note.title).then(|| m.title.clone()));
+        let color = metadata
+            .as_ref()
+            .and_then(|m| (m.color != note.color).then(|| m.color.clone()));
+        let status = metadata
+            .as_ref()
+            .and_then(|m| (m.status != note.status).then(|| m.status.clone()));
+        let markdown = (body != note.markdown).then(|| body.to_owned());
+        if markdown.is_some() || title.is_some() || color.is_some() || status.is_some() {
+            let source_path = markdown.as_ref().and(note.source_path.clone());
+            note.apply(&Request {
+                action: Action::Update,
+                id: Some(id.into()),
+                markdown,
+                source_path,
+                color,
+                title,
+                status,
+                change_mode: None,
+                highlight: None,
+                url: None,
+            })
+            .map_err(|e| format!("메모 읽기 실패: {e}"))?;
+        }
+        note.disk_stamp = Some(stamp);
+        Ok(())
+    }
     pub fn acknowledge_changes(&self, id: &str, note: &mut Note) -> Result<(), String> {
         let mut next = note.clone();
         next.acknowledge_changes();
         next.completion_html = None;
-        self.save(id, &next)?;
+        self.save_checked(id, &next, note.disk_stamp.as_ref())?;
         *note = next;
         Ok(())
     }
@@ -157,7 +258,7 @@ impl Store {
         next.completion_html = None;
         // A successful direct edit confirms the complete content the user just saved.
         next.acknowledge_changes();
-        if let Err(error) = self.save(id, &next) {
+        if let Err(error) = self.save_checked(id, &next, note.disk_stamp.as_ref()) {
             if let Some(path) = &note.source_path {
                 crate::source::save(path, &next.markdown, &note.markdown)
                     .map_err(|rollback| format!("{error}; 원본 복구 실패: {rollback}"))?;
@@ -265,6 +366,22 @@ impl Store {
             id
         };
         let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        if !legacy && !text.starts_with(CURRENT_HEADER) && !text.starts_with(LEGACY_HEADER) {
+            let mut note = Note::default();
+            note.apply(&Request {
+                action: Action::Open,
+                id: Some(id.clone()),
+                title: Some(id.clone()),
+                markdown: Some(text),
+                source_path: None,
+                color: None,
+                status: None,
+                change_mode: None,
+                highlight: None,
+                url: None,
+            })?;
+            return Ok((id, note));
+        }
         let (header, markdown) = text
             .strip_prefix(CURRENT_HEADER)
             .or_else(|| text.strip_prefix(LEGACY_HEADER))

@@ -16,7 +16,7 @@ function managerEditor(id, target, tools, invoke) {
   label(cancelButton, 'textContent', '변경 취소');
   tools.append(saveButton, cancelButton, message);
 
-  let editor, loading = false, disposed = false, problem = '';
+  let editor, loading = false, disposed = false, problem = '', diskError = '';
   let initialized = false;
   function state() { return editor?.status() || {}; }
   function paint() {
@@ -24,7 +24,7 @@ function managerEditor(id, target, tools, invoke) {
     saveButton.disabled = !s.dirty || s.composing || saves.saving || loading;
     cancelButton.hidden = !s.dirty || !problem;
     cancelButton.disabled = saves.saving || loading || s.composing;
-    const status = problem || (saves.saving ? '저장 중' : s.sourceMode ? createEditorSaveSession.sourceModeMessage : '');
+    const status = diskError || problem || (saves.saving ? '저장 중' : s.sourceMode ? createEditorSaveSession.sourceModeMessage : '');
     label(message, 'textContent', status);
   }
   const saves = createEditorSaveSession({
@@ -32,12 +32,13 @@ function managerEditor(id, target, tools, invoke) {
     run: work => work({invoke}),
     blocked: (automatic = true) => disposed || loading || (automatic && (!initialized || !!problem)),
     onSaved() { problem = ''; },
-    onConflict() { problem = createEditorSaveSession.conflictMessage; },
     onError(error) { problem = String(error); paint(); },
     onState: paint,
   });
   function changed() { paint(); saves.schedule(); }
-  async function read(revision, discard = false) {
+  async function read(revision, discard = false, readError = '') {
+    if (readError !== diskError) { diskError = readError; paint(); }
+    if (diskError) return;
     if (disposed || loading || (discard && saves.saving) || (initialized && !discard && state().revision >= Number(revision))) return;
     loading = true;
     if (discard) editor.lock(true);
@@ -52,7 +53,7 @@ function managerEditor(id, target, tools, invoke) {
       }
       if (state().revision > note.revision) return;
       if (discard) editor.discard(note);
-      else if (saves.sync(note).conflict || saves.saving) return;
+      else if (saves.sync(note).deferred || saves.saving) return;
       saves.resume();
       initialized = true;
       root.hidden = false;
@@ -63,6 +64,12 @@ function managerEditor(id, target, tools, invoke) {
       if (!disposed) { if (discard) editor.lock(false); changed(); }
     }
   }
+  const subscription = window.__TAURI__.event.listen('external-manager-note', ({payload: [owner, note]}) => {
+    if (!disposed && initialized && owner === id && !note.capture) {
+      saves.sync(note, true);
+      paint();
+    }
+  }, {target: {kind: 'Window', label: 'manager'}});
   saveButton.onclick = saves.flush;
   cancelButton.onclick = () => read(null, true);
   root.onkeydown = event => saves.handleSaveShortcut(event);
@@ -71,6 +78,6 @@ function managerEditor(id, target, tools, invoke) {
     read, flush: saves.flush,
     busy: () => saves.saving || !!state().dirty || !!state().composing,
     activity: () => ({editing: !!state().dirty || !!state().composing, saving: saves.saving}),
-    dispose() { disposed = true; saves.dispose(); editor?.destroy(); },
+    dispose() { disposed = true; subscription.then(unlisten => unlisten()); saves.dispose(); editor?.destroy(); },
   };
 }

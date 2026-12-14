@@ -13,15 +13,15 @@ test('text surface is always editable and clean reads never serialize/save/expor
   assert.equal(app.calls.some(([n])=>['save_note','export_note'].includes(n)),false);
   assert.equal(app.note().markdown,'* 원문\r\n\r\n');
 });
-test('dirty draft survives external revision and save conflict; explicit cancel reveals latest', async()=>{
-  const app=await setup();app.input('초안');
-  app.update({revision:2,markdown:'외부'});await app.refresh();
-  assert.equal(app.draft(),'초안');assert.equal(app.busy(),true);
-  await app.action('save');
-  assert.equal(app.calls.find(([n])=>n==='save_note')[1].expectedRevision,1);
-  assert.equal(app.draft(),'초안');assert.match(app.view().message,/외부/);
-  await app.action('cancel');assert.equal(app.draft(),'외부');assert.equal(app.busy(),false);
-  assert.equal(app.element('editor').hidden,false);
+test('external body supersedes an unsaved draft and cancels the pending write', async () => {
+  const app = await setup();
+  app.input('초안');
+  app.update({revision: 2, markdown: '외부'});
+  await app.refresh();
+  assert.equal(app.draft(), '외부');
+  assert.equal(app.busy(), false);
+  assert.equal(app.view().error, false);
+  assert.equal(app.calls.some(([name]) => name === 'save_note'), false);
 });
 test('explicit save preserves editor and clears dirty; failure preserves retryable draft', async()=>{
   const app=await setup();app.input('저장할 초안');app.failSave('연결 파일 충돌');
@@ -41,7 +41,7 @@ test('composition protects save/cancel/remote refresh and updater busy until com
   app.update({revision:2,markdown:'수신'});await app.refresh();
   await app.key('s',{metaKey:true});await app.key('Escape');await app.action('cancel');
   assert.equal(app.draft(),'한글');assert.equal(app.calls.some(([n])=>n==='save_note'),false);assert.equal(app.busy(),true);
-  app.composition(false);await app.action('save');assert.match(app.view().message,/외부/);
+  app.composition(false);await app.refresh();assert.equal(app.draft(),'수신');assert.equal(app.view().error,false);
 });
 test('IME keycode and repeat/modified shortcuts never save',async()=>{
   const app=await setup();app.input('한글');

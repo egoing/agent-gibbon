@@ -46,9 +46,6 @@ const saves = createEditorSaveSession({
   blocked: (automatic = true) => exporting || (automatic && restoredConflict()),
   onSaved: onNoteSaved,
   onError: failure,
-  onConflict() {
-    if (notice?.text !== externalDraftMessage) notify(externalDraftMessage, 'error', true);
-  },
   onState() {
     $('save').disabled = !editing || saves.saving || composition;
     publishFeedback();
@@ -125,6 +122,7 @@ window.jajanContentSize.bind('text', $('font-size'), size => {
 }, failure);
 function editorChanged(state) {
   const wasDirty = editing;
+  if (state.composing && !composition) clearNotice();
   editing = state.dirty;
   composition = state.composing;
   sourceMode = state.sourceMode;
@@ -250,7 +248,7 @@ async function refresh(schedule = true) {
       flow.stage('response');
       firstFrameColor = state.note.color;
       if (!state.note.capture) await ensureEditor();
-      if (state.note.revision < revision) return;
+      if (state.note.revision < Math.max(revision, latestNote?.revision ?? -1)) return;
       latestNote = state.note;
       layoutPending = !!state.layout_pending;
       if (layoutPending) needsFit = true;
@@ -266,6 +264,8 @@ async function refresh(schedule = true) {
       $('content').hidden = !state.note.capture;
       if (!state.note.capture) {
         const editorState = saves.sync(state.note);
+        editing = editorState.dirty;
+        document.body.classList.toggle('dirty', editing);
         composition = editorState.composing;
         sourceMode = editorState.sourceMode;
         $('save').disabled = !editing || saves.saving || composition;
@@ -432,6 +432,14 @@ window.__TAURI__.event.listen('note-pointer-over', ({ payload }) => {
   document.body.classList.toggle('pointer-over', payload);
 
 }, { target: { kind: 'Window', label: win.label } }).catch(failure);
+window.__TAURI__.event.listen('external-note', ({payload: note}) => {
+  if (!editor || note.capture || (latestNote && latestNote.revision > note.revision)) return;
+  latestNote = note;
+  const state = saves.sync(note, true);
+  editing = state.dirty;
+  document.body.classList.toggle('dirty', editing);
+  refresh(false);
+}, {target: {kind: 'Window', label: win.label}}).catch(failure);
 window.__TAURI__.event.listen('layout-measure', () => { needsFit = true; refresh(false); }).catch(failure);
 refresh();
 
