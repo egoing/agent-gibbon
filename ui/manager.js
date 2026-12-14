@@ -104,7 +104,7 @@ async function detail(note) {
     await loadImage(note, captureView, false);
   } else {
     textEditor = managerEditor(note.id, target, tools, invoke);
-    textEditor.read(note.revision);
+    textEditor.read(note.revision, false, note.readError);
   }
 }
 async function loadImage(note, view, verifyFile) {
@@ -233,7 +233,7 @@ function render(scroll = el('list').parentElement.scrollTop, verifyImage = false
   const placeholder = notes.size ? '메모를 선택하세요.' : '아직 메모가 없습니다.';
   if (textEditor && displayed?.key === next?.key && next && !next.kind && !next.capture) {
     displayed = next;
-    textEditor.read(next.revision);
+    textEditor.read(next.revision, false, next.readError);
     syncVisibility();
     return;
   }

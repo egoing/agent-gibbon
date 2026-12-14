@@ -11,7 +11,7 @@ export function feedbackView({ editing, saving, exporting, highlightRevision, no
     ? [{ id: 'cancel', label: '취소', disabled: saving || exporting || composition }, { id: 'save', label: saving ? '저장 중' : '저장', disabled: saving || exporting || composition || sourceProtected, primary: true }]
     : [];
   return {
-    message: notice?.text || (recoverable ? '편집을 취소했습니다' : unified && saving ? '자동 저장 중…' : unified && editing ? composition ? '입력 중…' : '자동 저장 대기…' : ''),
+    message: notice?.text || (recoverable ? '편집을 취소했습니다' : unified && saving ? '자동 저장 중…' : unified && composition ? '입력 중…' : unified && editing ? '자동 저장 대기…' : ''),
     revision: highlightRevision,
     error: notice?.kind === 'error', buttons, color: color || '#20252e',
   };

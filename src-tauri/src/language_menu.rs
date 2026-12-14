@@ -38,8 +38,20 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
         tr("편집"),
         true,
         &[
-            &Item::undo(app, Some(tr("실행 취소")))?,
-            &Item::redo(app, Some(tr("다시 실행")))?,
+            &tauri::menu::MenuItem::with_id(
+                app,
+                "editor-undo",
+                tr("실행 취소"),
+                true,
+                Some("Cmd+Z"),
+            )?,
+            &tauri::menu::MenuItem::with_id(
+                app,
+                "editor-redo",
+                tr("다시 실행"),
+                true,
+                Some("Cmd+Shift+Z"),
+            )?,
             &Item::separator(app)?,
             &Item::cut(app, Some(tr("잘라내기")))?,
             &Item::copy(app, Some(tr("복사")))?,
@@ -78,4 +90,31 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
         &[&application, &file, &edit, &view, &windows, &help],
     )?)?;
     Ok(())
+}
+
+pub fn history(app: &tauri::AppHandle, redo: bool) {
+    use tauri::Manager;
+    if let Some(window) = app
+        .get_focused_window()
+        .and_then(|w| app.get_webview_window(w.label()))
+    {
+        if crate::memo_host::MemoHost::note_id(window.label()).is_some()
+            || window.label() == crate::manager::LABEL
+        {
+            let command = if redo { "redo" } else { "undo" };
+            let _ = window.eval(format!("if (window.dispatchEvent(new Event('jajan-{command}', {{cancelable:true}}))) document.execCommand('{command}')"));
+            return;
+        }
+    }
+    // Preserve the normal AppKit responder chain for other surfaces.
+    unsafe {
+        let application: *mut objc2::runtime::AnyObject =
+            objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
+        let selector = if redo {
+            objc2::sel!(redo:)
+        } else {
+            objc2::sel!(undo:)
+        };
+        let _: bool = objc2::msg_send![application, sendAction: selector, to: std::ptr::null::<objc2::runtime::AnyObject>(), from: std::ptr::null::<objc2::runtime::AnyObject>()];
+    }
 }

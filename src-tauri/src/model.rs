@@ -156,6 +156,8 @@ impl Request {
 pub struct Note {
     #[serde(skip)]
     pub local_mutation: Option<u64>,
+    #[serde(skip)]
+    pub disk_stamp: Option<crate::storage::FileStamp>,
     // Session-only intent; Store deliberately does not persist this flag.
     pub edit_on_open: bool,
     pub capture: Option<crate::capture::ImageNote>,
@@ -188,6 +190,7 @@ impl Default for Note {
         let html = render(&markdown);
         Self {
             local_mutation: None,
+            disk_stamp: None,
             edit_on_open: false,
             capture: None,
             title: "Jajan".into(),

@@ -155,10 +155,17 @@ pub fn manager_notes(
     if window.label() != LABEL {
         return Err("관리 창에서만 조회할 수 있습니다".into());
     }
-    let notes = state.lock().map_err(|e| e.to_string())?;
+    let mut notes = state.lock().map_err(|e| e.to_string())?;
     let mut rows: Vec<_> = notes
-        .iter()
-        .map(|(id, note)| note_row(id, note, known_bodies.as_ref()))
+        .iter_mut()
+        .map(|(id, note)| {
+            let error = crate::refresh_external_note(window.app_handle(), id, note).err();
+            let mut row = note_row(id, note, known_bodies.as_ref());
+            if let Some(error) = error {
+                row["readError"] = json!(error);
+            }
+            row
+        })
         .collect();
     drop(notes);
     let app = window.app_handle();

@@ -26,7 +26,15 @@ export async function setup(initial = {}, state = {}, platform = 'MacIntel') {
   let draft, base, dirty = false, composing = false, protectedSource = false, locked = false, onChange, error, saveDelay;
   const status = () => ({dirty, composing, protected:protectedSource,revision:base?.revision});
   const adapter = {
-    status, sync(next) { if (dirty || composing || locked) return {...status(),conflict:base.revision !== next.revision}; base={...next};draft=next.markdown;return status(); },
+    status,
+    sync(next) {
+      if (base && next.markdown === base.markdown) { base = {...next}; return status(); }
+      if (composing || locked) return {...status(), deferred: true};
+      base = {...next};
+      draft = next.markdown;
+      dirty = false;
+      return status();
+    },
     discard(next) { base={...next};draft=next.markdown;dirty=false; },
     markdown: () => draft,
     capture: () => ({markdown:draft,revision:base.revision}),

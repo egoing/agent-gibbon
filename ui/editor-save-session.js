@@ -1,26 +1,35 @@
 // Each editor owns its timer, pending write and revision-conflict state.
-function createEditorSaveSession({ getEditor, id, run, blocked, onSaved, onError, onConflict, onState }) {
+function createEditorSaveSession({ getEditor, id, run, blocked, onSaved, onError, onState }) {
   let timer, pending, paused = false, disposed = false;
   let deferredNote;
+  const pendingNotes = new Map();
   const cancelTimer = () => clearTimeout(timer);
-  function sync(note) {
+  function sync(note, external = false) {
     const editor = getEditor();
     const current = editor.status();
-    if (note.revision < current.revision) return current;
-    if (pending) {
-      if (!deferredNote || note.revision > deferredNote.revision) deferredNote = note;
+    if (note.revision < Math.max(current.revision, deferredNote?.revision ?? -1)) return current;
+    if (pending && !external) {
+      pendingNotes.set(note.revision, note);
       return current;
     }
     const state = editor.sync(note);
-    if (state.conflict && state.dirty) {
-      paused = true;
+    if (state.deferred) {
+      deferredNote = note;
       cancelTimer();
-      onConflict();
+    } else if (note.revision > current.revision) {
+      deferredNote = undefined;
+      paused = false;
+      schedule();
     }
     return state;
   }
   function schedule() {
     cancelTimer();
+    if (deferredNote && !pending && !getEditor()?.status().composing) {
+      const observed = deferredNote;
+      deferredNote = undefined;
+      sync(observed);
+    }
     const state = getEditor()?.status();
     if (disposed || pending || paused || !state?.dirty || state.composing || blocked()) return;
     timer = setTimeout(function autosaveTick() { return save(true); }, 600);
@@ -41,24 +50,35 @@ function createEditorSaveSession({ getEditor, id, run, blocked, onSaved, onError
       const args = { markdown: snapshot.markdown, expectedRevision: snapshot.revision };
       if (id !== undefined) args.id = id;
       const note = await flow.invoke('save_note', args);
+      if (note.revision < editor.status().revision) return true;
       paused = false;
       editor.saved(note, snapshot);
       await onSaved(note, flow);
       return true;
     })).catch(error => {
+      const stale = String(error).startsWith('메모가 외부에서 갱신되었습니다') ||
+        String(error) === '메모 저장 실패: 메모가 외부에서 갱신되었습니다';
+      if (snapshot.revision === state.revision && stale) {
+        if (editor.status().revision > snapshot.revision) return true;
+        // Resolve the rejected compare-and-swap against the authoritative body.
+        return run(async flow => {
+          const note = id === undefined ? (await flow.invoke('snapshot')).note : await flow.invoke('manager_text', {id});
+          pendingNotes.set(note.revision, note);
+          return true;
+        }).catch(readError => { paused = true; onError(readError); return false; });
+      }
       paused = true;
       onError(error);
       return false;
     }).finally(() => {
       pending = null;
       editor.pending(false);
-      const observed = deferredNote;
-      deferredNote = undefined;
       if (!disposed) {
-        if (observed) {
+        for (const observed of [...pendingNotes.values()].sort((a, b) => a.revision - b.revision)) {
           try { sync(observed); }
           catch (error) { paused = true; onError(error); }
         }
+        pendingNotes.clear();
         onState();
         schedule();
       }
