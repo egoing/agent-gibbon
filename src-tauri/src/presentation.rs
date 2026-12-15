@@ -34,9 +34,7 @@ pub fn list_title(raw: &str, id: &str, kind: Kind) -> String {
     }
     title.chars().take(30).collect()
 }
-pub fn shortcut(raw: &str) -> String {
-    shortcut_for(raw, cfg!(target_os = "macos"))
-}
+#[cfg(test)]
 fn shortcut_for(raw: &str, mac: bool) -> String {
     // Keep availability explanations verbatim; transform only shortcut tokens.
     raw.split_once(' ').map_or_else(
