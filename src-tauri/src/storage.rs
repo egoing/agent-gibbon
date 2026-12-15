@@ -617,7 +617,11 @@ mod tests {
             .load()
             .unwrap()
             .is_empty());
-        fs::write(store.path("Ab"), "broken").unwrap();
+        fs::write(store.path("Ab"), "plain markdown").unwrap();
+        let imported = store.load().unwrap();
+        assert_eq!(imported["Ab"].markdown, "plain markdown");
+        assert_eq!(imported["ab"].markdown, "");
+        fs::write(store.path("Ab"), format!("{CURRENT_HEADER}broken\n-->\n")).unwrap();
         assert!(store.load().is_err());
         fs::remove_dir_all(root).unwrap();
     }
