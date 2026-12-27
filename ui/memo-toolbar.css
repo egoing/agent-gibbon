@@ -44,3 +44,25 @@ body.toolbar-collapsed :is(#toolbar-items, #toolbar-previous, #toolbar-next) { d
 body.toolbar-collapsed #toolbar-toggle svg { transform: rotate(180deg); }
 body.folded #controls > :is(#toolbar-toggle, #close) { display: inline-flex !important; }
 body.toolbar-collapsed > #controls { margin: 1px 0; }
+
+/* Paint the grip in unused toolbar space, keeping the drag target intact. */
+#controls:not(:has(#toolbar-previous:not([hidden])))::before {
+  content: "";
+  align-self: center;
+  flex: 0 1 32px;
+  height: 10px;
+  margin-inline: 4px;
+  color: var(--foreground);
+  opacity: .55;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.3px) 0 0 / 5px 5px;
+  pointer-events: none;
+}
+body:not(.folded, .toolbar-collapsed) #controls { cursor: grab; }
+#controls #pin[aria-pressed="true"] {
+  color: var(--foreground);
+  background: color-mix(in srgb, currentColor 16%, var(--background));
+  box-shadow: inset 0 -2px currentColor;
+  border-radius: 4px;
+}
+#controls :is(#fold-toggle, #toolbar-toggle, #connect) svg { width: 15px; height: 15px; }
+#controls :is(#fold-toggle, #toolbar-toggle) svg { stroke-width: 2.5; }

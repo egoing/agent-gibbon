@@ -95,11 +95,23 @@ pub fn install(app: &tauri::AppHandle) -> bool {
             }
         }
     }
+    fn escape_overview(app: &tauri::AppHandle, event: NonNull<NSEvent>) -> bool {
+        let event = unsafe { event.as_ref() };
+        event.r#type() == objc2_app_kit::NSEventType::KeyDown
+            && event.keyCode() == 53
+            && crate::layout::overview::escape(app)
+    }
     let handle = app.clone();
-    let global = RcBlock::new(move |event: NonNull<NSEvent>| observe(&handle, event));
+    let global = RcBlock::new(move |event: NonNull<NSEvent>| {
+        observe(&handle, event);
+        escape_overview(&handle, event);
+    });
     let handle = app.clone();
     let local = RcBlock::new(move |event: NonNull<NSEvent>| {
         observe(&handle, event);
+        if escape_overview(&handle, event) {
+            return std::ptr::null_mut();
+        }
         event.as_ptr()
     });
     // Local events remain observable without accessibility permission so an
@@ -251,7 +263,17 @@ mod windows {
                 if key == 0x1b {
                     if let Some(app) = APP.get() {
                         let handle = app.clone();
-                        let _ = app.run_on_main_thread(move || crate::stash::cancel_chord(&handle));
+                        let closing =
+                            crate::layout::overview::active(app) && !crate::capture::active(app);
+                        let queued = app.run_on_main_thread(move || {
+                            crate::stash::cancel_chord(&handle);
+                            if closing {
+                                crate::layout::overview::escape(&handle);
+                            }
+                        });
+                        if closing && queued.is_ok() {
+                            return 1;
+                        }
                     }
                 }
                 USED.store(true, Ordering::Release);

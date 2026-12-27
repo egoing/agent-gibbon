@@ -65,8 +65,10 @@ let needsFit = true;
 let fitting = false;
 let layoutPending = false;
 let folded = false;
+let fontFitPending = false;
 async function fitContent(flow) {
   if (latestNote?.capture || !needsFit || fitting || ((editing || composition) && !layoutPending) || folded) return;
+  const resizeForFont = fontFitPending;
   const measuredRevision = latestNote.revision;
   const {width, height} = (flow?.measure || ((_stage, work) => work()))('measure', () => {
     // Measure natural flow independently of the current window height.
@@ -85,10 +87,11 @@ async function fitContent(flow) {
       measuredContent.hidden = false;
       measuredContent.innerHTML = latestNote.html;
     }
+    const lineWidth = resizeForFont ? Math.max(1, $('viewport').getBoundingClientRect().width) + 'px' : '298px';
     Object.assign(measure.style, {
       position: 'fixed', left: '-10000px', top: '0', visibility: 'hidden',
-      display: 'flow-root', flex: 'none', width: '298px', minWidth: '298px',
-      maxWidth: '298px', height: 'auto', minHeight: '0', maxHeight: 'none',
+      display: 'flow-root', flex: 'none', width: lineWidth, minWidth: lineWidth,
+      maxWidth: lineWidth, height: 'auto', minHeight: '0', maxHeight: 'none',
       overflow: 'visible', padding: '0 3px 3px', overflowWrap: 'anywhere', pointerEvents: 'none',
     });
     document.body.appendChild(measure);
@@ -102,13 +105,17 @@ async function fitContent(flow) {
   fitting = true;
   // Consume this request before awaiting IPC so a newer request stays pending.
   needsFit = false;
+  fontFitPending = false;
   try {
-    const accepted = await (flow?.invoke || invoke)('fit_note', { width, height, revision: measuredRevision });
-    if (!accepted) needsFit = true;
+    const accepted = await (flow?.invoke || invoke)('fit_note', { width, height, revision: measuredRevision, resizeForFont });
+    if (!accepted) { needsFit = true; fontFitPending ||= resizeForFont; }
   } catch (error) {
     needsFit = true;
     failure(error);
-  } finally { fitting = false; }
+  } finally {
+    fitting = false;
+    if (fontFitPending && latestNote.revision !== measuredRevision) requestAnimationFrame(() => fitContent());
+  }
 }
 function contentAction() { return invoke('content_action').catch(failure); }
 
@@ -117,8 +124,8 @@ document.addEventListener('wheel', contentAction, { passive: true });
 window.jajanContentSize.bind('text', $('font-size'), size => {
   contentAction();
   document.documentElement.style.setProperty('--font-size', `${size}px`);
-  needsFit = true;
-  fitContent();
+  needsFit = fontFitPending = true;
+  return fitContent();
 }, failure);
 function editorChanged(state) {
   const wasDirty = editing;

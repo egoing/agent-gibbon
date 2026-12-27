@@ -371,6 +371,10 @@ pub fn prepare(
     }
     let visible = window.is_visible().map_err(|e| e.to_string())?;
     crate::layout::register(window, visible || pending(window));
+    if !visible && !folded(window) && crate::memo_options::restore(window)? {
+        cancel(window);
+        return crate::show_without_focus(window);
+    }
     if visible || image_size(window).is_some() || folded(window) {
         return crate::entrance::show(window, None, presentation);
     }
@@ -445,6 +449,7 @@ pub fn manual_resize(window: WebviewWindow, sizes: State<Sizes>) -> Result<(), S
     if state.expanded.is_some() {
         return Err("접힌 메모는 펼친 뒤 크기를 조절하세요".into());
     }
+    crate::memo_options::manual(&window);
     crate::layout::mark(&window, true);
     Ok(())
 }
@@ -468,7 +473,7 @@ pub fn native_resize(window: &WebviewWindow) -> Result<(), String> {
     if folded {
         return Err("접힌 메모는 펼친 뒤 크기를 조절하세요".into());
     }
-    // Latest main stores user intent in layout exclusions, not Sizes.manual.
+    crate::memo_options::manual(window);
     crate::layout::mark(window, true);
     Ok(())
 }
@@ -479,6 +484,7 @@ pub fn fit_note(
     width: f64,
     height: f64,
     revision: u64,
+    resize_for_font: Option<bool>,
     local_flow: Option<u64>,
 ) -> Result<bool, String> {
     let _scope = crate::local_trace::webview_scope(&window, local_flow);
@@ -505,11 +511,47 @@ pub fn fit_note(
         s.content_height = Some(height.ceil().clamp(48.0, AUTO_HEIGHT_MAX));
         s.pending.take()
     };
-    // Measuring visible content only refreshes its cap for the next open.
+    // Ordinary content changes only refresh the cap for the next open.
     if let Some(presentation) = presentation {
         crate::entrance::show(&window, None, presentation)?;
+    } else if resize_for_font == Some(true)
+        && !folded(&window)
+        && !work_area_active(&window)
+        && !crate::stash::owns(&window)
+        && !crate::layout::overview::protects(&window)
+        && window.is_visible().map_err(|e| e.to_string())?
+    {
+        grow_for_font(&window, height)?;
     }
     Ok(true)
+}
+
+fn grow_for_font(window: &WebviewWindow, height: f64) -> Result<(), String> {
+    let Some(monitor) = window.current_monitor().map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    let work = monitor.work_area();
+    let scale = monitor.scale_factor();
+    let mut size = window.outer_size().map_err(|e| e.to_string())?;
+    let target = ((height.min(AUTO_HEIGHT_MAX) * scale).ceil() as u32).min(work.size.height);
+    if size.height >= target {
+        return Ok(());
+    }
+    let mut position = window.outer_position().map_err(|e| e.to_string())?;
+    size.height = target;
+    position.y = position.y.clamp(
+        work.position.y,
+        work.position.y + (work.size.height - target) as i32,
+    );
+    crate::entrance::cancel(window)?;
+    crate::entrance::place(
+        window,
+        crate::entrance::Destination {
+            position,
+            size,
+            scale,
+        },
+    )
 }
 
 pub fn folded(window: &WebviewWindow) -> bool {

@@ -353,6 +353,7 @@ pub fn drag_note(window: WebviewWindow) -> Result<(), String> {
     cancel(&window)?;
     crate::layout::mark(&window, true);
     crate::monitor_layout::manual(&window);
+    crate::memo_options::manual(&window);
     crate::relation_prototype::start_drag(&window)
 }
 fn near(a: Point, b: Point) -> bool {

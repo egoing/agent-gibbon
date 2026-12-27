@@ -69,6 +69,9 @@ pub struct Stash {
 struct Gesture {
     hide_at: Option<Instant>,
     origin: Option<(f64, f64)>,
+    screen: Option<Rect>,
+    // At an exact screen edge, a short inward motion re-arms the return stroke.
+    inset: (f64, f64),
     scale: f64,
     moved: bool,
     direction: Option<Direction>,
@@ -83,9 +86,41 @@ enum Direction {
 impl Gesture {
     fn track(&mut self, x: f64, y: f64) {
         let Some((a, b)) = self.origin else { return };
-        let (dx, dy) = (x - a, y - b);
-        if self.direction.is_some() || dx.hypot(dy) < 40.0 * self.scale {
+        let (mut dx, mut dy) = (x - a, y - b);
+        if self.direction.is_some() {
             return;
+        }
+        let distance = 40. * self.scale;
+        if dx.hypot(dy) < distance {
+            let Some(r) = self.screen else { return };
+            let minimum = 6. * self.scale;
+            let stroke = |start: f64, end: f64, lo: f64, hi: f64, inset: &mut f64| {
+                if start - lo < minimum && end > start {
+                    *inset = inset.max(end - start);
+                } else if hi - start < minimum && end < start {
+                    *inset = inset.min(end - start);
+                }
+                let delta = end - start - *inset;
+                if delta.abs() >= minimum
+                    && ((delta < 0. && end <= lo + 1.) || (delta > 0. && end >= hi - 1.))
+                {
+                    Some(delta)
+                } else {
+                    None
+                }
+            };
+            let horizontal = stroke(a, x, r.x, r.x + r.w - 1., &mut self.inset.0);
+            let vertical = stroke(b, y, r.y, r.y + r.h - 1., &mut self.inset.1);
+            if horizontal.is_none() && vertical.is_none() {
+                return;
+            }
+            dx = horizontal.unwrap_or(dx);
+            dy = vertical.unwrap_or(dy);
+            if (horizontal.is_none() && dx.abs() >= dy.abs())
+                || (vertical.is_none() && dy.abs() >= dx.abs())
+            {
+                return;
+            }
         }
         self.moved = true;
         self.direction = if dx.abs() >= 1.5 * dy.abs() {
@@ -328,10 +363,26 @@ pub fn modifier_event(app: &tauri::AppHandle, mask: u8, shift: bool) {
         return;
     }
     if let (Ok(p), Some(w)) = (gesture_pointer(app), app.get_webview_window(GUIDE)) {
-        let scale = crate::layout::pointer_monitor(app, p.x, p.y)
-            .ok()
-            .flatten()
-            .map_or(1., |m| m.scale_factor());
+        let monitor = crate::layout::pointer_monitor(app, p.x, p.y).ok().flatten();
+        let factor = monitor.as_ref().map_or(1., |m| m.scale_factor());
+        let scale = factor / unit(factor);
+        let screen = monitor.as_ref().map(|m| {
+            let u = unit(m.scale_factor());
+            Rect {
+                x: m.position().x as f64 / u,
+                y: m.position().y as f64 / u,
+                w: m.size().width as f64 / u,
+                h: m.size().height as f64 / u,
+            }
+        });
+        let half = 116. * scale;
+        let guide = Rect {
+            x: p.x - half,
+            y: p.y - half,
+            w: half * 2.,
+            h: half * 2.,
+        };
+        let frame = screen.map_or(guide, |r| guide.clamp(r));
         let restores = app
             .state::<Stash>()
             .session
@@ -340,7 +391,7 @@ pub fn modifier_event(app: &tauri::AppHandle, mask: u8, shift: bool) {
             .as_ref()
             .is_some_and(|s| !s.restoring);
         let already_open = state.gesture.lock().unwrap().origin.is_some();
-        if let Err(e) = position_guide(&w, p.x, p.y, scale)
+        if let Err(e) = position_guide(&w, frame.x + half, frame.y + half, scale)
             .and_then(|_| {
                 w.eval(format!("window.showDirectionGuide({restores})"))
                     .map_err(err)
@@ -352,7 +403,8 @@ pub fn modifier_event(app: &tauri::AppHandle, mask: u8, shift: bool) {
         }
         *state.gesture.lock().unwrap() = Gesture {
             origin: Some((p.x, p.y)),
-            scale: if cfg!(target_os = "macos") { 1. } else { scale },
+            scale,
+            screen,
             ..Default::default()
         };
     }
@@ -360,8 +412,11 @@ pub fn modifier_event(app: &tauri::AppHandle, mask: u8, shift: bool) {
 fn position_guide(w: &WebviewWindow, x: f64, y: f64, scale: f64) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let _ = (x, y, scale);
+        let _ = scale;
         let mut point = objc2_app_kit::NSEvent::mouseLocation();
+        let cursor = gesture_pointer(w.app_handle())?;
+        point.x += x - cursor.x;
+        point.y -= y - cursor.y;
         unsafe {
             let native = &*(w.ns_window().map_err(err)? as *const objc2_app_kit::NSWindow);
             let size = native.frame().size;

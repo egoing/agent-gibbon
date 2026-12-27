@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="540" viewBox="0 0 1040 540" role="img" aria-labelledby="title desc">
+  <title id="title">설정의 메모 동작과 영역 캡처 결과</title>
+  <desc id="desc">메모 재열기 배치 복원과 영역 캡처에 메모 포함은 기본 꺼짐이다. 캡처 설정의 켜짐과 꺼짐에 따른 결과를 비교한다.</desc>
+  <style>
+    text{font-family:"Apple SD Gothic Neo",sans-serif;fill:#24283b;font-size:18px}
+    .title{font-size:28px;font-weight:700}.section{font-size:21px;font-weight:700}
+    .muted{font-size:15px;fill:#4b5268}.nav{font-size:16px}
+  </style>
+  <rect width="1040" height="540" fill="#f3f4f8"/>
+  <rect x="28" y="24" width="984" height="278" rx="10" fill="#fff" stroke="#d6d9e6"/>
+  <path d="M228 25v276" stroke="#d6d9e6"/>
+  <text x="51" y="69" class="section">설정</text>
+  <text x="51" y="108" class="nav">스킬</text>
+  <text x="51" y="141" class="nav">언어 / Language / 言語</text>
+  <rect x="43" y="153" width="171" height="32" rx="6" fill="#e4e6f0"/>
+  <text x="51" y="175" class="nav">메모 동작</text>
+  <text x="51" y="208" class="nav">테마</text>
+  <text x="51" y="241" class="nav">자동 업데이트</text>
+  <text x="51" y="274" class="nav">로그인 자동 실행</text>
+  <text x="257" y="75" class="title">메모 동작</text>
+  <g fill="#fff" stroke="#65697d" stroke-width="1.5">
+    <rect x="259" y="108" width="16" height="16" rx="3"/>
+    <rect x="259" y="185" width="16" height="16" rx="3"/>
+  </g>
+  <text x="286" y="123">메모를 다시 열 때 이전 위치와 크기 복원</text>
+  <text x="286" y="151" class="muted">직접 이동하거나 크기를 바꾼 텍스트·이미지 메모에 적용됩니다.</text>
+  <text x="286" y="200">영역 캡처에 메모 포함</text>
+  <text x="286" y="228" class="muted">캡처 영역에 보이는 텍스트·이미지 메모도 함께 저장됩니다.</text>
+  <text x="257" y="274" class="muted">두 설정 모두 기본 꺼짐</text>
+  <text x="28" y="345" class="section">같은 영역을 캡처했을 때의 결과</text>
+  <text x="28" y="379">메모 포함 꺼짐</text><text x="531" y="379">메모 포함 켜짐</text>
+  <g fill="#d9e0e7" stroke="#657086" stroke-dasharray="5 3">
+    <rect x="28" y="393" width="481" height="103" rx="5"/><rect x="531" y="393" width="481" height="103" rx="5"/>
+  </g>
+  <path d="M49 418h158m-158 18h135m-135 18h148m355-36h158m-158 18h135m-135 18h148" stroke="#9ba5b3" stroke-width="5" stroke-linecap="round"/>
+  <rect x="727" y="410" width="129" height="62" rx="4" fill="#ebeddc" stroke="#636c77"/>
+  <text x="739" y="444" class="muted">회의 메모</text>
+  <rect x="871" y="418" width="104" height="64" rx="4" fill="#b3c9c3" stroke="#636c77"/>
+  <path d="m879 474 24-27 12 11 22-29 30 45z" fill="#597973"/>
+  <text x="28" y="525" class="muted">설명용 시안 · 캡처 선택막·관리 창·모아보기 조작부는 결과에서 제외</text>
+</svg>
