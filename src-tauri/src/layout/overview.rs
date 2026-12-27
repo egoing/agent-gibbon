@@ -646,7 +646,27 @@ pub(crate) fn resume_capture(app: &tauri::AppHandle, generation: u64) -> bool {
     })
 }
 
-/// Other explicit layout or stash commands leave overview before taking ownership.
+pub(crate) fn escape(app: &tauri::AppHandle) -> bool {
+    if crate::capture::active(app) || crate::updater::frozen(app) {
+        return false;
+    }
+    let Some(state) = app.try_state::<Overview>() else {
+        return false;
+    };
+    let id = state
+        .session
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|s| s.paused_capture.is_none())
+        .map(|s| s.id);
+    let Some(id) = id else { return false };
+    if let Err(error) = finish_visit(app, id, true) {
+        eprintln!("모아보기 종료 실패: {error}");
+    }
+    true
+}
+
 pub(crate) fn leave(app: &tauri::AppHandle) -> Result<(), String> {
     let Some(state) = app.try_state::<Overview>() else {
         return Ok(());

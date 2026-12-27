@@ -11,6 +11,7 @@ mod focus;
 mod instance;
 mod ipc;
 mod manager;
+mod memo_options;
 mod update_policy;
 mod update_restore;
 mod updater;
@@ -417,6 +418,7 @@ fn hide_note(window: tauri::WebviewWindow) -> Result<(), String> {
     sizing::cancel(&window);
     feedback::clear(&window);
     entrance::finish(&window)?;
+    memo_options::remember(&window)?;
     window.hide().map_err(|e| e.to_string())?;
     tray::sync_visibility(window.app_handle())
 }
@@ -646,6 +648,7 @@ fn apply_with_presentation(
             sizing::cancel(&win);
             feedback::clear(&win);
             entrance::finish(&win)?;
+            memo_options::remember(&win)?;
             win.hide().map_err(|e| e.to_string())?;
             tray::sync_visibility(app)?;
         }
@@ -776,6 +779,7 @@ fn serve(endpoint: ipc::Endpoint, initial_open: bool) -> Result<(), String> {
                     terminal::welcome::terminal_folder,
                     terminal::welcome::terminal_rename,
                     terminal::welcome::terminal_close,
+                    memo_options::memo_options,
                     manager::manager_set_theme,
                     manager::manager_notes,
                     manager::manager_text,
@@ -1028,6 +1032,7 @@ fn serve(endpoint: ipc::Endpoint, initial_open: bool) -> Result<(), String> {
                 .lock()
                 .map_err(|e| e.to_string())?
                 .extend(restored);
+            app.manage(memo_options::Preferences::load(&store));
             app.manage(store);
             monitor_layout::initialize(app.handle());
             terminal::restore(app.handle())?;

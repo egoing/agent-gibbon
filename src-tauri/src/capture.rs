@@ -222,8 +222,8 @@ pub fn trigger(app: &tauri::AppHandle, mode: SelectionMode) {
             // throughout screenshot acquisition and WebView construction.
             #[cfg(not(target_os = "macos"))]
             if !active(&app) {
-                if let Err(error) = visibility::set(&app, generation, true) {
-                    let _ = visibility::set(&app, generation, false);
+                if let Err(error) = visibility::set(&app, generation, Some(mode)) {
+                    let _ = visibility::set(&app, generation, None);
                     eprintln!("모아보기 캡처 준비 실패: {error}");
                     LAUNCH_QUEUED.store(false, Ordering::Release);
                     return;
@@ -238,7 +238,7 @@ pub fn trigger(app: &tauri::AppHandle, mode: SelectionMode) {
                 })
                 .is_err()
             {
-                let _ = visibility::set(&app, generation, false);
+                let _ = visibility::set(&app, generation, None);
                 LAUNCH_QUEUED.store(false, Ordering::Release);
             }
         }
@@ -443,14 +443,17 @@ pub fn permission_guide(
 
 #[cfg(target_os = "macos")]
 fn background_windows(
+    included: &[u32],
 ) -> Result<objc2_core_foundation::CFRetained<objc2_core_foundation::CFArray>, String> {
     use objc2_core_foundation::{CFArray, CFRetained};
     unsafe extern "C" {
-        fn jajan_copy_background_windows() -> *mut CFArray;
+        fn jajan_copy_background_windows(included: *const u32, count: usize) -> *mut CFArray;
     }
-    std::ptr::NonNull::new(unsafe { jajan_copy_background_windows() })
-        .map(|ptr| unsafe { CFRetained::from_raw(ptr) })
-        .ok_or_else(|| "화면 창 목록을 가져오지 못했습니다".into())
+    std::ptr::NonNull::new(unsafe {
+        jajan_copy_background_windows(included.as_ptr(), included.len())
+    })
+    .map(|ptr| unsafe { CFRetained::from_raw(ptr) })
+    .ok_or_else(|| "화면 창 목록을 가져오지 못했습니다".into())
 }
 
 #[cfg(target_os = "macos")]
@@ -545,7 +548,7 @@ fn begin(app: &tauri::AppHandle, mode: SelectionMode, generation: u64) -> Result
         let mut retiring = state.retiring.lock().map_err(err)?;
         destroy_retiring_overlays(app, &mut retiring)?;
         drop(retiring);
-        visibility::set(app, generation, true)?;
+        visibility::set(app, generation, Some(mode))?;
     }
     let mut screens = BTreeMap::new();
     let monitors = {
@@ -776,14 +779,14 @@ fn end_selection(app: &tauri::AppHandle, generation: u64) -> Result<(), String> 
     #[cfg(target_os = "macos")]
     {
         // Restore the desktop while the selection overlay still owns input.
-        let restored = visibility::set(app, generation, false);
+        let restored = visibility::set(app, generation, None);
         dismiss_overlays(app, generation)?;
         restored
     }
     #[cfg(not(target_os = "macos"))]
     {
         let cleanup = dismiss_overlays(app, generation);
-        visibility::set(app, generation, false)?;
+        visibility::set(app, generation, None)?;
         cleanup
     }
 }
@@ -821,14 +824,14 @@ pub fn capture_ready(window: WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let state = app.state::<Captures>();
-        let generation = state
+        let (generation, mode) = state
             .screens
             .lock()
             .map_err(err)?
             .get(window.label())
-            .ok_or("캡처가 종료되었습니다")?
-            .generation;
-        visibility::set(app, generation, true)?;
+            .map(|s| (s.generation, s.mode))
+            .ok_or("캡처가 종료되었습니다")?;
+        visibility::set(app, generation, Some(mode))?;
     }
     let mut focus_target = None;
     for label in labels {
@@ -1031,7 +1034,7 @@ fn create_from_selection(
             #[cfg(target_os = "macos")]
             {
                 let _ = region;
-                let windows = background_windows()?;
+                let windows = background_windows(&visibility::included(app, generation))?;
                 background_image(&windows, &bounds)
             }
             #[cfg(not(target_os = "macos"))]

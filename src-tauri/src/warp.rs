@@ -208,10 +208,10 @@ fn poll(window: &tauri::WebviewWindow, state: &Warps) -> Result<bool, String> {
         && cursor.y >= p.y as f64
         && cursor.x < p.x as f64 + s.width as f64
         && cursor.y < p.y as f64 + s.height as f64;
-    let focused = window.is_focused().map_err(|e| e.to_string())?;
+    // Option contact is deliberate even in the active editor. Fold uses its own focus policy.
     let moving = warp
         .contact
-        .trigger(alt, inside, focused, (cursor.x, cursor.y));
+        .trigger(alt, inside, false, (cursor.x, cursor.y));
     if moving {
         move_note(window, warp)?;
         return Ok(true);

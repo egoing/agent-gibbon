@@ -29,9 +29,7 @@
   <path d="M8 14l-4 2l8 4l8 -4l-4 -2" />
   <path d="M8 10l-4 2l8 4l8 -4l-4 -2" /></svg>`,
     "toolbar-next": `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg>`,
-    "toolbar-toggle": `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4h-6a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h8" />
-  <path d="M18 20v-17" />
-  <path d="M15 6l3 -3l3 3" /></svg>`,
+    "toolbar-toggle": `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16M6 17l6-6 6 6"/></svg>`,
     "close": `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6l-12 12" />
   <path d="M6 6l12 12" /></svg>`,
   };

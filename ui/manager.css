@@ -131,3 +131,7 @@ input:focus-visible,a:focus-visible{outline:2px solid var(--manager-focus);outli
   outline:2px solid currentColor; outline-offset:-3px;
 }
 .detail-tools [role=status] { align-self:center; font-size:13px; }
+
+#settings-memos .privacy-choice { margin-top: 22px; display:flex; gap:8px; align-items:center; cursor:pointer; }
+#settings-memos .theme-help { margin:6px 0 0 26px; line-height:1.55; }
+#memo-options-error { color:var(--manager-error); }

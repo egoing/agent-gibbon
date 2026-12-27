@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="780" viewBox="0 0 1040 780" role="img" aria-labelledby="title desc">
+  <title id="title">메모 창 조작과 방향 제스처</title>
+  <desc id="desc">글자 크기 변경에 따른 높이 증가, 이동 손잡이와 접기·연결·상단 고정, 화면 가장자리 판정, 모아보기 종료와 Option 워프를 보여주는 설명용 시안.</desc>
+  <defs>
+    <pattern id="grip" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1" fill="#53566b"/></pattern>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0l8 4-8 4z" fill="#555d90"/></marker>
+    <g id="tools" fill="none" stroke="#34384c" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M53 0h19m-15 13 5.5-5.5L68 13" stroke-width="2.5"/>
+      <path d="m7 1 4 4m-1-7 4 4m-9 1 6 6m-1-7 3 3-4 4c-2 2-4 1-5 0s-2-3 0-5m0 5-4 4"/>
+    </g>
+    <g id="pin" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m0 5 8-4 8 4-8 4z" fill="currentColor"/><path d="m4 8-4 2 8 4 8-4-4-2M4 13l-4 2 8 4 8-4-4-2"/></g>
+    <style>
+      text{font-family:"Apple SD Gothic Neo",sans-serif;fill:#24283b;font-size:18px}
+      .title{font-size:30px;font-weight:700}.section{font-size:21px;font-weight:700}
+      .muted{font-size:15px;fill:#4b5268}.card{fill:#fff;stroke:#d6d9e6}
+      .note{fill:#e7eae2;stroke:#575e74}.toolbar{fill:#d7dcd5}
+      .arrow{fill:none;stroke:#555d90;stroke-width:2.5;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1040" height="780" fill="#f3f4f8"/>
+  <text x="28" y="45" class="title">메모 창 조작과 방향 제스처</text>
+  <text x="28" y="72" class="muted">구현 동작 설명용 시안 · 실기기 확인 미실시</text>
+  <rect x="28" y="94" width="476" height="260" rx="10" class="card"/>
+  <text x="48" y="127" class="section">글자 크기에 맞춰 높이 늘리기</text>
+  <rect x="48" y="186" width="170" height="80" rx="4" class="note"/>
+  <rect x="293" y="159" width="170" height="107" rx="4" class="note"/>
+  <path d="M49 208h168m77-27h168" stroke="#a6ada9"/>
+  <text x="59" y="203" class="muted">12px</text><text x="304" y="176" class="muted">16px</text>
+  <text x="59" y="229" style="font-size:12px">회의 준비 항목을 확인합니다.</text>
+  <text x="59" y="249" style="font-size:12px">일정표를 공유합니다.</text>
+  <text x="304" y="205" style="font-size:16px">회의 준비 항목을</text>
+  <text x="304" y="225" style="font-size:16px">확인합니다.</text>
+  <text x="304" y="249" style="font-size:16px">일정표를 공유합니다.</text>
+  <path d="M229 225h49" class="arrow"/>
+  <path d="M48 275h415" stroke="#858ca1" stroke-dasharray="4 4"/>
+  <text x="48" y="310" class="muted">너비 유지 · 아래쪽 공간이 부족하면 위로 보정</text>
+  <text x="48" y="333" class="muted">높이 상한 420px 및 화면 작업 영역</text>
+
+  <rect x="526" y="94" width="486" height="260" rx="10" class="card"/>
+  <text x="546" y="127" class="section">공통 툴바</text>
+  <rect x="550" y="153" width="433" height="87" rx="4" class="note"/>
+  <rect x="551" y="154" width="431" height="34" rx="3" class="toolbar"/>
+  <rect x="561" y="165" width="32" height="10" fill="url(#grip)"/>
+  <rect x="822" y="157" width="28" height="27" rx="4" fill="#b9c0c1"/>
+  <path d="M824 183h24" stroke="#34384c" stroke-width="2"/>
+  <use href="#pin" x="828" y="161" color="#34384c"/>
+  <use href="#tools" x="866" y="164"/>
+  <path d="m958 166 10 10m0-10-10 10" stroke="#34384c" stroke-width="1.8"/>
+  <path d="M577 180v23m258-14v14m40-14v14m53-14v14" stroke="#7c8395"/>
+  <text x="553" y="225" class="muted">이동 손잡이</text>
+  <text x="807" y="225" class="muted">고정</text><text x="861" y="225" class="muted">연결</text><text x="913" y="225" class="muted">접기</text>
+  <use href="#pin" x="551" y="263" color="#74798b" opacity=".65"/>
+  <text x="580" y="280" class="muted">고정 해제</text>
+  <text x="550" y="319" class="muted">고정하면 버튼 배경과 밑줄을 표시</text>
+
+  <rect x="28" y="376" width="984" height="255" rx="10" class="card"/>
+  <text x="48" y="410" class="section">화면 가장자리에서 아래 방향 선택</text>
+  <text x="48" y="435" class="muted">예시 · 실제 판정의 원점은 세 보조키를 놓은 포인터 위치</text>
+  <path d="M58 574h415m61 0h410" stroke="#34384c" stroke-width="3"/>
+  <rect x="239" y="452" width="122" height="121" rx="4" fill="#edf0f8" stroke="#8990a8" stroke-dasharray="5 3"/>
+  <path d="M289 477h16v13h-16zM267 509h12m-12 4h9m43-4h13m-10 4h10m-44 26q10 12 20 0" fill="none" stroke="#34384c" stroke-width="2.5"/>
+  <circle cx="372" cy="533" r="4" fill="#555d90"/><path d="M372 540v31" class="arrow"/>
+  <text x="58" y="504" class="muted">안내는 화면 안쪽으로 이동</text>
+  <text x="381" y="555" class="muted">≥6px</text>
+  <text x="58" y="604" class="muted">40px 미만 남았을 때 · 6px 이상 움직여 끝선 도달</text>
+  <circle cx="675" cy="572" r="4" fill="#555d90"/>
+  <path d="M676 565v-63" class="arrow"/>
+  <path d="M682 495q4-8 16-8 19 0 19 17v66" class="arrow"/>
+  <text x="567" y="501" class="muted">안쪽으로 이동</text>
+  <text x="727" y="536" class="muted">끝선 복귀 ≥6px</text>
+  <text x="534" y="604" class="muted">끝선에서 시작 · 안쪽으로 움직인 뒤 돌아오기</text>
+  <rect x="28" y="653" width="476" height="98" rx="10" class="card"/>
+  <text x="48" y="688" class="section">모아보기 → Esc / 닫기</text>
+  <text x="48" y="723" class="muted">진입 전 창 위치와 크기로 복원</text>
+  <rect x="526" y="653" width="486" height="98" rx="10" class="card"/>
+  <text x="546" y="688" class="section">Option / Alt 접촉 → 워프</text>
+  <text x="546" y="723" class="muted">포커스된 메모도 바깥에서 안으로 진입하면 이동</text>
+</svg>

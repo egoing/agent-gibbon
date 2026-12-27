@@ -21,8 +21,28 @@ function syncVisibility() {
   if (visibilityView.button.disabled !== pending) visibilityView.button.disabled = pending;
 }
 // Register settings destinations here; navigation preserves each panel's DOM.
-const settingsSections = ['privacy', 'skills', 'language', 'appearance', ...(el('settings-updater') ? ['updater'] : []), ...(el('settings-autostart') ? ['autostart'] : []), ...(el('settings-developer') ? ['developer'] : [])];
+const settingsSections = ['privacy', 'skills', 'language', 'memos', 'appearance', ...(el('settings-updater') ? ['updater'] : []), ...(el('settings-autostart') ? ['autostart'] : []), ...(el('settings-developer') ? ['developer'] : [])];
 let selectedSettingsSection = 'privacy';
+const restoreLayout = el('restore-layout');
+const includeMemos = el('include-memos');
+let savedOptions;
+async function syncMemoOptions(save) {
+  restoreLayout.disabled = includeMemos.disabled = true;
+  try {
+    const options = save ? {restore_layout: restoreLayout.checked, include_memos: includeMemos.checked} : null;
+    savedOptions = await invoke('memo_options', {options});
+    el('memo-options-error').hidden = true;
+  } catch {
+    el('memo-options-error').hidden = false;
+  } finally {
+    if (savedOptions) {
+      restoreLayout.checked = savedOptions.restore_layout;
+      includeMemos.checked = savedOptions.include_memos;
+      restoreLayout.disabled = includeMemos.disabled = false;
+    }
+  }
+}
+restoreLayout.onchange = includeMemos.onchange = () => syncMemoOptions(true);
 function settingsSection(selectedSection) {
   selectedSettingsSection = selectedSection;
   for (const section of settingsSections) {
@@ -30,6 +50,7 @@ function settingsSection(selectedSection) {
     el(`settings-${section}`).hidden = !active;
     el(`settings-${section}-nav`).setAttribute('aria-current', active ? 'page' : 'false');
   }
+  if (selectedSection === 'memos' && !savedOptions) syncMemoOptions(false);
   if (selectedSection === 'updater') window.jajanUpdater?.refresh();
   if (selectedSection === 'developer') window.jajanDeveloperUpdater?.refresh();
   if (selectedSection === 'autostart') window.jajanAutostart?.refresh();

@@ -3,7 +3,7 @@
 #import <Accelerate/Accelerate.h>
 
 // Quartz expects window numbers as raw pointer-sized integers in front-to-back order.
-CFArrayRef jajan_copy_background_windows(void) {
+CFArrayRef jajan_copy_background_windows(const uint32_t *included, size_t count) {
     @autoreleasepool {
         NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
             kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
@@ -11,8 +11,12 @@ CFArrayRef jajan_copy_background_windows(void) {
         CFMutableArrayRef ids = CFArrayCreateMutable(NULL, windows.count, NULL);
         if (!ids) return NULL;
         for (NSDictionary *window in windows) {
-            if ([window[(id)kCGWindowOwnerPID] intValue] == getpid()) continue;
             uintptr_t number = [window[(id)kCGWindowNumber] unsignedIntValue];
+            if ([window[(id)kCGWindowOwnerPID] intValue] == getpid()) {
+                size_t i = 0;
+                while (i < count && included[i] != number) ++i;
+                if (i == count) continue;
+            }
             CFArrayAppendValue(ids, (const void *)number);
         }
         return ids;

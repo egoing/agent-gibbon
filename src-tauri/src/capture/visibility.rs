@@ -8,6 +8,8 @@ struct Hidden {
     generation: u64,
     windows: Vec<Surface>,
     #[cfg(target_os = "macos")]
+    included: Vec<u32>,
+    #[cfg(target_os = "macos")]
     order: super::window_order::WindowOrder,
     #[cfg(not(target_os = "macos"))]
     frames: Vec<crate::placement::Rect>,
@@ -33,19 +35,43 @@ pub(super) fn note_frames(app: &tauri::AppHandle, generation: u64) -> Vec<crate:
         .unwrap_or_default()
 }
 
-pub(super) fn set(app: &tauri::AppHandle, generation: u64, hide: bool) -> Result<(), String> {
+#[cfg(target_os = "macos")]
+pub(super) fn included(app: &tauri::AppHandle, generation: u64) -> Vec<u32> {
+    app.state::<Visibility>()
+        .0
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|h| h.generation == generation)
+        .map(|h| h.included.clone())
+        .unwrap_or_default()
+}
+
+pub(super) fn set(
+    app: &tauri::AppHandle,
+    generation: u64,
+    selection: Option<super::SelectionMode>,
+) -> Result<(), String> {
     let handle = app.clone();
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     app.run_on_main_thread(move || {
-        let _ = sender.send(set_on_main(&handle, generation, hide));
+        let _ = sender.send(set_on_main(&handle, generation, selection));
     })
     .map_err(|e| e.to_string())?;
     receiver.recv().map_err(|e| e.to_string())?
 }
 
-fn set_on_main(app: &tauri::AppHandle, generation: u64, hide: bool) -> Result<(), String> {
+fn set_on_main(
+    app: &tauri::AppHandle,
+    generation: u64,
+    selection: Option<super::SelectionMode>,
+) -> Result<(), String> {
     let state = app.state::<Visibility>();
-    if hide {
+    if let Some(mode) = selection {
+        let include =
+            mode == super::SelectionMode::Image && crate::memo_options::include_memos(app);
+        #[cfg(target_os = "macos")]
+        let mut included = Vec::new();
         if let Some(existing) = state.0.lock().unwrap().as_ref() {
             return if existing.generation == generation {
                 Ok(())
@@ -77,6 +103,14 @@ fn set_on_main(app: &tauri::AppHandle, generation: u64, hide: bool) -> Result<()
             {
                 frames.push(crate::layout::window_rect(&window)?);
             }
+            if include
+                && crate::memo_host::MemoHost::note_id(window.label()).is_some()
+                && !crate::stash::owns(&window)
+            {
+                #[cfg(target_os = "macos")]
+                included.push(super::window_order::native(&window)?.windowNumber() as u32);
+                continue;
+            }
             windows.push(Surface {
                 #[cfg(target_os = "macos")]
                 rank,
@@ -91,6 +125,8 @@ fn set_on_main(app: &tauri::AppHandle, generation: u64, hide: bool) -> Result<()
         let mut hidden = Hidden {
             generation,
             windows: Vec::with_capacity(windows.len()),
+            #[cfg(target_os = "macos")]
+            included,
             #[cfg(target_os = "macos")]
             order,
             #[cfg(not(target_os = "macos"))]
