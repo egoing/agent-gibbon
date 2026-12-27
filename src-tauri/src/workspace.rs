@@ -601,7 +601,10 @@ fn clip(note: &ImageNote, screen: &ImageNote) -> Option<ImageNote> {
     let top = note.y.max(screen.y);
     let right = (note.x + note.width).min(screen.x + screen.width);
     let bottom = (note.y + note.height).min(screen.y + screen.height);
-    (right > left && bottom > top).then(|| ImageNote {
+    if !(right > left && bottom > top) {
+        return None;
+    }
+    Some(ImageNote {
         x: (left - screen.x) * 1000.0 / screen.width,
         y: (top - screen.y) * 1000.0 / screen.height,
         width: (right - left) * 1000.0 / screen.width,
