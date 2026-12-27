@@ -22,7 +22,7 @@ function setup() {
     querySelector(tag) { return this.children.find(x=>tag.startsWith('.') ? x.className===tag.slice(1) : x.tagName===tag); },
     contains(x) { return x===this || this.children.some(c=>c.contains(x)); }, addEventListener() {}, focus() {}
   });
-  for (const id of ['notes-page','settings-page','notes-nav','settings-nav','retry','refresh','detail','list','memo-search','list-status','error','settings-privacy','settings-skills','settings-privacy-nav','settings-skills-nav','settings-appearance','settings-appearance-nav','settings-language-nav','settings-language','app-language','language-error']) elements.set(id, make());
+  for (const id of ['notes-page','settings-page','notes-nav','settings-nav','retry','refresh','detail','list','memo-search','list-status','error','settings-privacy','settings-skills','settings-privacy-nav','settings-skills-nav','settings-appearance','settings-appearance-nav','settings-language-nav','settings-language','app-language','language-error','settings-memos','settings-memos-nav','restore-layout','include-memos','memo-options-error']) elements.set(id, make());
   let data = [{id:'hidden',title:'숨긴 메모',html:'<h1>숨긴 메모</h1><p>내용</p>',capture:null,visible:false}];
   const calls = [], requests = [];
   let show = async ({id,visible}) => { data = data.map(n => n.id === id ? {...n,visible} : n); return visible; };
@@ -39,7 +39,7 @@ function setup() {
         dispose() {},
       };
     },
-    document:{getElementById:id=>elements.get(id),createElement:make,hidden:false}, window:{__TAURI__:{core:{invoke:async (name,args)=>{ calls.push(name); requests.push({name,args}); if(name==='manager_set_visibility')return show(args); if(name==='manager_notes')return readNotes(); if(name==='manager_image')return readImage(); return data; }}},addEventListener(){}},setInterval(){}}));
+    document:{getElementById:id=>elements.get(id),createElement:make,hidden:false}, window:{__TAURI__:{core:{invoke:async (name,args)=>{ calls.push(name); requests.push({name,args}); if(name==='memo_options')return args.options ?? {restore_layout:false,include_memos:false}; if(name==='manager_set_visibility')return show(args); if(name==='manager_notes')return readNotes(); if(name==='manager_image')return readImage(); return data; }}},addEventListener(){}},setInterval(){}}));
   function contextRow(id) {
     return vm.runInContext('Array.from(notes.values())', context).find(row => row.id === id);
   }
@@ -299,4 +299,22 @@ test('web search reads registered titles, never remote body, and does not transf
   app.setData([{id:row.id,title:'새 메모',html:'<p>본문</p>'}]);await app.run('refresh()');
   assert.equal(list.children[0]['aria-current'],'false');
   assert.equal(app.elements.get('detail').children.length,0);
+});
+
+test('memo settings save layout and capture preferences independently', async () => {
+  const app = setup();
+  const el = id => app.elements.get(id);
+  el('settings-nav').onclick();
+  el('settings-memos-nav').onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(el('settings-memos').hidden, false);
+  assert.equal(el('restore-layout').checked, false);
+  assert.equal(el('include-memos').checked, false);
+  el('restore-layout').checked = true;
+  await el('restore-layout').onchange();
+  el('include-memos').checked = true;
+  await el('include-memos').onchange();
+  const options = app.requests.filter(r => r.name === 'memo_options').map(r => r.args.options && {...r.args.options});
+  assert.deepEqual(options, [null, {restore_layout:true, include_memos:false}, {restore_layout:true, include_memos:true}]);
+  assert.equal(el('memo-options-error').hidden, true);
 });
